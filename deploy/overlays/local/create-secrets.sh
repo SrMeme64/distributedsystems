@@ -34,8 +34,6 @@ for raw_line in source.read_text(encoding="utf-8").splitlines():
 files = {
     "api.secret": {
         "DB_NAME": "CATALOG_DB_NAME",
-        "DB_USER": "CATALOG_DB_USER",
-        "DB_PASSWORD": "CATALOG_DB_PASSWORD",
         "MONGO_DB": "MONGO_DB_NAME",
         "MONGO_USER": "MONGO_APP_USERNAME",
         "MONGO_PASSWORD": "MONGO_APP_PASSWORD",
@@ -43,8 +41,6 @@ files = {
     "mariadb.secret": {
         "MARIADB_ROOT_PASSWORD": "MARIADB_ROOT_PASSWORD",
         "MARIADB_DATABASE": "CATALOG_DB_NAME",
-        "MARIADB_USER": "CATALOG_DB_USER",
-        "MARIADB_PASSWORD": "CATALOG_DB_PASSWORD",
     },
     "mongodb.secret": {
         "MONGO_INITDB_DATABASE": "MONGO_DB_NAME",
@@ -56,7 +52,11 @@ files = {
     },
 }
 
-missing = sorted({key for mapping in files.values() for key in mapping.values() if key not in values or not values[key]})
+required_settings = {key for mapping in files.values() for key in mapping.values()}
+required_settings.add("CATALOG_DB_USER")
+missing = sorted(
+    key for key in required_settings if key not in values or not values[key]
+)
 if missing:
     print("Missing required settings in .env.exam: " + ", ".join(missing), file=sys.stderr)
     raise SystemExit(1)
@@ -80,6 +80,24 @@ if (
 ):
     raise SystemExit("Local Redis ACL credentials are invalid.")
 os.chmod(redis_secret, 0o600)
+
+runtime_database_secret = destination / "mariadb-runtime.secret"
+if not runtime_database_secret.exists():
+    runtime_database_secret.write_text(
+        f"DB_USER=store_api_ro\nDB_PASSWORD={secrets.token_urlsafe(32)}\n",
+        encoding="utf-8",
+    )
+runtime_database_values = {}
+for line in runtime_database_secret.read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator:
+        runtime_database_values[key] = value
+if (
+    runtime_database_values.get("DB_USER") != "store_api_ro"
+    or not re.fullmatch(r"[A-Za-z0-9_-]{43}", runtime_database_values.get("DB_PASSWORD", ""))
+):
+    raise SystemExit("Local MariaDB runtime credentials are invalid.")
+os.chmod(runtime_database_secret, 0o600)
 
 for filename, mapping in files.items():
     content = "".join(f"{key}={values[source_key]}\n" for key, source_key in mapping.items())

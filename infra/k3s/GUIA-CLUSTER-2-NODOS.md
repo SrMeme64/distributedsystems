@@ -1,32 +1,33 @@
-# Guía objetivo: K3s de tres nodos entre dos equipos
+# Guía objetivo: K3s de dos nodos entre dos equipos
 
 > **Estado:** diseño y procedimiento pendientes de validación en los equipos.
 > No se ha instalado ni unido este clúster. Primero hay que demostrar
-> conectividad segura entre los tres nodos en la red elegida.
+> conectividad segura entre ambos equipos en la red elegida.
 
-## Topología acordada
+## Topología inmediata
 
 ```text
-Red pública elegida (Internet disponible; tráfico entre clientes por validar)
-├── Equipo Linux de Javier, nodo físico: K3s server (control plane)
-│   └── VM Ubuntu en ese equipo: K3s agent
-└── Laptop Windows 11 de Adriana
+Red elegida (hotspot o red pública; tráfico entre clientes por validar)
+├── Laptop Linux Mint de Javier: K3s server (control plane)
+└── PC Windows 11 de Adriana
     └── Ubuntu 24.04 en WSL2: K3s agent Linux
 ```
 
-Son tres **nodos Kubernetes**: un servidor K3s y dos agentes. No son tres
-servidores K3s ni un control plane HA: si el equipo Linux que aloja el server
-falla, se pierde el API del clúster. La VM comparte el dominio de falla y los
-recursos de ese equipo; la red pública también es un punto único de
-conectividad.
-Para HA de etcd hacen falta tres servidores Linux y conectividad estable entre
-ellos, que es otra topología.
+Son dos **nodos Kubernetes**: un servidor K3s y un agente. No es alta
+disponibilidad: si la laptop de Javier o el servidor K3s falla, se pierde el
+control plane; si cualquiera de los equipos se apaga o pierde conectividad,
+sus cargas dejan de estar disponibles. Esta topología permite probar la
+distribución entre dos equipos, pero no ofrece tolerancia a la falla del
+servidor ni de la red. Una VM Ubuntu en la laptop de Javier queda aplazada;
+podría añadirse después como tercer agente, pero compartiría recursos y
+dominio de falla con esa laptop. La alta disponibilidad del control plane con
+etcd requiere tres nodos server; este clúster no la proporciona.
 
 Windows 11 no será un nodo Kubernetes nativo. K3s requiere Linux; para esta
 prueba el nodo de Adriana será Ubuntu dentro de WSL2. Kubernetes upstream
 documenta nodos Windows para Windows Server 2022/2025, no Windows 11. WSL2
 permite ejecutar el agente Linux, pero su uso como nodo remoto de K3s aún debe
-validarse en esta laptop.
+validarse en esa PC y no equivale a un servidor Linux dedicado.
 
 ## Antes de instalar: criterio de seguir o detenerse
 
@@ -34,45 +35,46 @@ Una red pública puede permitir Internet y FTP, pero bloquear la comunicación
 entre clientes o UDP. FTP normalmente usa TCP 21 y canales de datos propios;
 no demuestra que los puertos/protocolos de K3s estén permitidos. También pueden
 cambiar las direcciones IP al reconectar. No instalen K3s hasta confirmar
-estos puntos con los tres equipos conectados a la misma red:
+estos puntos con ambos equipos conectados a la misma red:
 
 1. Anoten la IPv4 y máscara/subred que realmente recibe cada nodo. No supongan
    una subred predeterminada.
 2. Desde cada equipo, comprueben que puede alcanzar la dirección de los otros.
    ICMP (`ping`) puede estar bloqueado; validen además los puertos y protocolos
    requeridos abajo.
-3. La laptop de Adriana debe poder alcanzar el servidor Linux por TCP 6443.
-   El servidor también debe poder alcanzar la IP de WSL2.
-4. En esta red pública, comprueben UDP 51820 en ambos sentidos entre todos
-   los nodos antes de instalar K3s con WireGuard. Una prueba práctica es usar
-   `iperf3` en el puerto 51820 antes de instalar K3s: en el receptor
+3. La PC de Adriana debe poder alcanzar la laptop Linux por TCP 6443. La
+   laptop Linux también debe poder alcanzar la IP de WSL2.
+4. En esta red, comprueben UDP 51820 en ambos sentidos antes de instalar K3s
+   con WireGuard. Una prueba práctica es usar `iperf3` en el puerto 51820
+   antes de instalar K3s: en el receptor
    `iperf3 -s -p 51820`, y en el emisor
    `iperf3 -c <IP_RECEPTOR> -u -p 51820 -b 1M -t 3`. Repitan cambiando el
    receptor. `iperf3` también usa TCP 51820 para controlar la prueba; si lo
    abren temporalmente, limítenlo a los peers y retiren esa regla al terminar.
    Detengan `iperf3` antes de iniciar K3s.
-5. Si la red pública aísla clientes, las pruebas fallan o la VM no tiene una IP
-   alcanzable por ambos equipos, **deténganse**. Usen una red local que permita
-   comunicación entre pares o acuerden una VPN de malla y revisen sus puertos
-   antes de continuar. No expongan el API ni el tráfico de nodos a Internet.
+5. Si la red pública o el hotspot aísla clientes, las pruebas fallan o WSL2
+   no tiene una IP alcanzable desde la laptop Linux, **deténganse**. Usen una
+   red local que permita comunicación entre pares o acuerden una VPN de malla
+   y vuelvan a validar los puertos. No expongan el API ni el tráfico de nodos
+   a Internet.
 
 En una red pública no usaremos el VXLAN predeterminado sin cifrar. La opción
 preferida para este diseño es el backend `wireguard-native` de Flannel, que
 cifra el tráfico entre nodos. Requiere que el kernel WireGuard esté disponible
-en los tres nodos (incluido WSL2) y que UDP 51820 pase entre ellos. Si WSL2 no
-lo soporta o la red lo bloquea, no cambien a VXLAN abierto: usen una red
-privada confiable o una VPN de malla aprobada y vuelvan a validar el recorrido.
+en ambos nodos (incluido WSL2) y que UDP 51820 pase entre ellos. Si WSL2 no lo
+soporta o la red lo bloquea, no cambien a VXLAN abierto: usen una red privada
+confiable o una VPN de malla aprobada y vuelvan a validar el recorrido.
 
 Puertos necesarios para esta propuesta:
 
 | Puerto | Protocolo | Origen → destino | Motivo |
 |---|---|---|---|
-| 6443 | TCP | Ambos agentes → equipo Linux server | API y supervisor K3s |
-| 51820 | UDP | Todos los nodos entre sí | Flannel `wireguard-native` (IPv4) |
-| 51821 | UDP | Todos los nodos entre sí, si se usa IPv6 | Flannel WireGuard (IPv6) |
-| 10250 | TCP | Nodos entre sí | Kubelet/metrics-server, si se usa |
+| 6443 | TCP | Agente WSL2 → laptop Linux server | API y supervisor K3s |
+| 51820 | UDP | Ambos nodos entre sí | Flannel `wireguard-native` (IPv4) |
+| 51821 | UDP | Ambos nodos entre sí, si se usa IPv6 | Flannel WireGuard (IPv6) |
+| 10250 | TCP | Ambos nodos entre sí | Kubelet/metrics-server, si se usa |
 
-Limiten las reglas de firewall a las IPs de los otros nodos, no a toda la red
+Limiten las reglas de firewall a la IP del otro nodo, no a toda la red
 pública. No abran UDP 8472 ni 51820 a cualquier origen. Los puertos 2379–2380
 no corresponden a esta topología: solo se necesitan entre servidores cuando
 se configura HA con etcd integrado.
@@ -83,7 +85,7 @@ actualicen las reglas de firewall limitadas a IPs concretas. No configuren una
 IP estática sin confirmar que pertenece a la subred y no colisiona con DHCP.
 
 Para probar el transporte UDP, si aún no tienen `iperf3`, instálenlo antes de
-K3s en los nodos Ubuntu:
+K3s en ambos nodos Ubuntu/Linux:
 
 ```bash
 sudo apt-get update
@@ -97,43 +99,37 @@ por equipo y consideren el consumo de datos.
 
 Los mínimos publicados por K3s (2 CPU/2 GiB para un server y 1 CPU/512 MiB
 para un agent) son para K3s y sus componentes; **no incluyen las cargas del
-proyecto**. Midan CPU y memoria disponibles en cada equipo antes de asignar
-recursos a la VM o a WSL2. Para liberar memoria, detengan Minikube y los
-servicios de observabilidad que no se vayan a usar; detener Minikube conserva
-sus datos:
+proyecto**. Midan CPU y memoria disponibles en ambas PC antes de instalar.
+En Windows, definan también un límite razonable de memoria para WSL2 y eviten
+que el equipo entre en suspensión durante las pruebas. Para liberar memoria
+en la laptop Linux, detengan Minikube y los servicios de observabilidad que
+no se vayan a usar; detener Minikube conserva sus datos:
 
 ```bash
 minikube stop --profile=distributed-local-one-node
 ```
 
-La VM de la antigua configuración Terraform usa la red NAT privada
-`192.168.250.0/24`. Esa dirección no es alcanzable desde la laptop conectada a
-la red pública; **no** se debe usar como `node-ip` de este clúster. La VM necesitará
-una interfaz que sí sea accesible por los otros nodos (red puente compatible
-con el adaptador o una VPN de malla acordada). La compatibilidad del puente
-sobre Wi-Fi debe probarse; no se da por hecha.
-
 El overlay `deploy/overlays/local` está hecho para Minikube y las imágenes
 locales de ese perfil. No lo apliquen todavía en este K3s: primero hace falta
-preparar imágenes accesibles desde los tres nodos y validar almacenamiento,
+preparar imágenes accesibles desde ambos nodos y validar almacenamiento,
 ubicación de datos y recursos de las cargas.
 
-Kubernetes no parte la RAM en tres automáticamente. El scheduler usa los
+Kubernetes no parte la RAM en dos automáticamente. El scheduler usa los
 `requests` de CPU/memoria de cada Pod para elegir un nodo; los `limits` acotan
 su consumo. Para repartir réplicas sin estado habrá que revisar o añadir
 `topologySpreadConstraints`/anti-affinity y medir cada nodo. Las bases y colas
 con PVC local no se mueven a otro equipo automáticamente si su nodo falla.
 
-## Nodo 1: server en el equipo Linux físico
+## Nodo 1: server en la laptop Linux Mint de Javier
 
-Usen una dirección que los otros dos nodos puedan alcanzar. La configuración
+Usen una dirección que la PC de Adriana pueda alcanzar. La configuración
 actual de Minikube no es este server; no ejecuten ambos clústeres a la vez
 durante la primera prueba.
 
 1. Instalen K3s con una versión aprobada y anoten la versión exacta para
-   instalar la misma en ambos agentes.
-2. Configuren el firewall del equipo Linux para permitir TCP 6443 desde las
-   IPs de ambos agentes y UDP 51820/TCP 10250 solo entre los nodos.
+   instalar la misma en el agente.
+2. Configuren el firewall de Linux Mint para permitir TCP 6443 desde la IP de
+   WSL2 y UDP 51820/TCP 10250 solo entre los dos nodos.
 3. Creen y editen `/etc/rancher/k3s/config.yaml`:
    ```bash
    sudo install -d -m 700 /etc/rancher/k3s
@@ -160,7 +156,7 @@ durante la primera prueba.
 
    La configuración `server` no debe incluir `cluster-init` para esta
    topología de un solo server.
-5. Desde el equipo de Adriana, comprueben el endpoint:
+5. Desde la PC de Adriana, comprueben el endpoint:
    `Test-NetConnection <IP_LINUX_SERVER> -Port 6443`.
 6. Obtengan el token del nodo en una terminal local del server:
 
@@ -172,19 +168,7 @@ durante la primera prueba.
    nunca en Git, capturas, este chat o mensajes públicos. No lo guarden en el
    repositorio.
 
-## Nodo 2: VM Ubuntu en el equipo Linux
-
-Instalen el agente K3s en la VM con la misma versión del server. Su archivo
-`/etc/rancher/k3s/config.yaml` debe tener `server`, `token`, `node-ip` y un
-`node-name` único, como el ejemplo de WSL más abajo, pero con la IP de la VM.
-Protejan el archivo con permisos `0600`. Configuren el firewall Linux de la VM
-para permitir UDP 51820 y TCP 10250 solo desde las IPs de los otros nodos.
-
-Antes de instalar el agente, verifiquen desde y hacia la VM esos puertos. La
-NAT actual de libvirt no cumple el requisito de conectividad entrante desde la
-laptop; no intenten resolverlo publicando puertos K3s en Internet.
-
-## Nodo 3: laptop Windows 11 de Adriana (Ubuntu en WSL2)
+## Nodo 2: PC Windows 11 de Adriana (Ubuntu en WSL2)
 
 ### 1. Instalar WSL2 y Ubuntu
 
@@ -239,22 +223,22 @@ ip -4 route
 ```
 
 No usen una dirección NAT privada de WSL. Aunque el modo `mirrored` habilita
-acceso LAN, deben comprobar desde el server y la VM que esa IP de WSL es
-realmente alcanzable en la red pública.
+acceso LAN, deben comprobar desde la laptop Linux que esa IP de WSL es
+realmente alcanzable en la red elegida.
 
 Para identificar la dirección de salida hacia el server, ejecuten
 `ip -4 route get <IP_LINUX_SERVER>` y utilicen la dirección indicada como
-`src`, solo después de comprobar que los otros nodos pueden alcanzarla.
+`src`, solo después de comprobar que el server puede alcanzarla.
 
 ### 3. Permitir solo los puertos del nodo en el firewall de WSL
 
-En PowerShell como administrador, reemplacen los marcadores por las IPs reales
-del server y la VM. Estas reglas permiten solo a esos peers alcanzar UDP
+En PowerShell como administrador, reemplacen el marcador por la IP real
+del server. Estas reglas permiten solo a ese peer alcanzar UDP
 51820 y TCP 10250 en el firewall Hyper-V de WSL; actualícenlas si cambian las
 IPs. No cambien la acción global predeterminada del firewall:
 
 ```powershell
-$peerIps = @("<IP_LINUX_SERVER>", "<IP_VM_UBUNTU>")
+$peerIps = @("<IP_LINUX_SERVER>")
 $wslCreatorId = (Get-NetFirewallHyperVVMCreator |
   Where-Object FriendlyName -eq "WSL").VMCreatorId
 
@@ -338,16 +322,24 @@ En el equipo Linux server, con su kubeconfig local:
 sudo k3s kubectl get nodes -o wide
 ```
 
-El resultado esperado son tres nodos `Ready`: el server Linux, el agente de
-la VM y `adriana-win11-wsl`. Comprueben también que las direcciones mostradas
-coinciden con las IPs alcanzables desde los otros nodos. Un nodo `Ready` por
-sí solo no demuestra que Flannel pueda transportar tráfico entre Pods: antes
-de desplegar la aplicación, validen comunicación Pod-a-Pod en nodos distintos.
+El resultado esperado son dos nodos `Ready`: `linux-server` y
+`adriana-win11-wsl`. Comprueben también que las direcciones mostradas
+coinciden con las IPs alcanzables desde el otro nodo. Un nodo `Ready` por sí
+solo no demuestra que Flannel pueda transportar tráfico entre Pods: antes de
+desplegar la aplicación, validen comunicación Pod-a-Pod entre ambos nodos.
 
-Si la laptop se apaga o pierde la red, su agente quedará `NotReady`; la
-VM también se detiene si se apaga el equipo Linux. Este arreglo distribuye
-cargas, pero no ofrece disponibilidad ante esos fallos. Las bases con
-volúmenes locales no se migran automáticamente cuando un nodo se pierde.
+Si la PC de Adriana se apaga o pierde la red, su agente quedará `NotReady`;
+si la laptop Linux se apaga, se pierde además el control plane. Este arreglo
+distribuye cargas, pero no ofrece disponibilidad ante esos fallos. Las bases
+con volúmenes locales no se migran automáticamente cuando un nodo se pierde.
+
+## Posible ampliación posterior
+
+Cuando los dos nodos estén validados y haya recursos disponibles, se puede
+evaluar un tercer agente Ubuntu en una VM de la laptop Linux. La VM necesitará
+una IP alcanzable por ambos equipos mediante una red puente compatible o una
+VPN acordada; la NAT existente no basta. Añadirla aumentaría la distribución
+de cargas, pero no convertiría el control plane de un solo server en HA.
 
 ## Referencias oficiales
 

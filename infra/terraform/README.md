@@ -14,11 +14,11 @@ ejecutor alojado en la nube no tiene acceso directo a `/dev/kvm`.
   almacenamiento productivos.
 
 > **Importante:** `envs/dev` es el diseño anterior de tres servidores K3s con
-> etcd en una red NAT privada. No corresponde a la topología acordada de un
-> server físico y dos agents, y la laptop en la red pública no puede
-> alcanzar esa red. No ejecutes `terraform apply` para preparar el nuevo
-> clúster ni destruyas los recursos/estado existentes. Consulta la
-> [guía del clúster de tres nodos](../k3s/GUIA-CLUSTER-3-NODOS.md).
+> etcd en una red NAT privada. No corresponde a la topología inmediata de un
+> server en Linux Mint y un agent en WSL2; la red NAT existente no es
+> alcanzable desde la red pública elegida. No ejecutes `terraform apply` para
+> preparar el nuevo clúster ni destruyas los recursos/estado existentes.
+> Consulta la [guía del clúster de dos nodos](../k3s/GUIA-CLUSTER-2-NODOS.md).
 
 La raíz `dev` usa estado local, adecuado para este equipo de desarrollo.
 Terraform guarda el estado en su directorio raíz;

@@ -47,12 +47,12 @@ spec:
             - name: DB_USER
               valueFrom:
                 secretKeyRef:
-                  name: api-secrets
+                  name: mariadb-runtime-secrets
                   key: DB_USER
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: api-secrets
+                  name: mariadb-runtime-secrets
                   key: DB_PASSWORD
             - name: MONGO_HOST
               value: mongodb

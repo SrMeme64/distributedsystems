@@ -19,18 +19,19 @@ nodo. LGTM está activo con un límite de 2 GiB. El smoke completo comprueba la
 tienda, trazas, dashboard y métricas HTTP y de profundidad/DLQ de RabbitMQ.
 Nginx propaga contexto W3C, pero no produce spans propios con la imagen actual.
 
-La siguiente topología objetivo solicitada es un clúster K3s de tres nodos:
-server en el equipo Linux físico, agent en una VM Ubuntu de ese equipo y agent
-Ubuntu/WSL2 en la laptop Windows 11 de Adriana. Está documentada en
-[la guía de tres nodos](./infra/k3s/GUIA-CLUSTER-3-NODOS.md), pero aún no se
-ha desplegado: falta validar la conectividad entre clientes de la red pública,
-el acceso LAN de WSL2, UDP WireGuard cifrado y una dirección alcanzable para la
-VM. Es un server más dos agents, no un control plane HA. Las
+La topología inmediata acordada es un clúster K3s de dos nodos: server en la
+laptop Linux Mint de Javier y agent Ubuntu/WSL2 en la PC Windows 11 de Adriana.
+Está documentada en
+[la guía de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md), pero aún no se ha
+desplegado: falta validar la conectividad directa o por VPN entre ambos
+equipos, el acceso a WSL2 y UDP WireGuard cifrado. Es un server más un agent,
+no un control plane HA. La VM Ubuntu en la laptop Linux se aplaza y podría
+añadirse después como tercer agent, una vez comprobados recursos y red. Las
 tres VMs Terraform con etcd integrado pertenecen a un diseño anterior en una
 red NAT aislada y no implementan esta topología.
 
 Esto no es una migración a producción: los datos de Compose no se migraron y
-la validación del nuevo clúster K3s de tres nodos, HA de RabbitMQ/bases de
+la validación del nuevo clúster K3s de dos nodos, HA de RabbitMQ/bases de
 datos y LGTM de producción siguen pendientes. Terraform ya creó localmente
 tres VM de 2 GiB del diseño anterior, pero están apagadas; la única
 implementación en ejecución es el perfil Minikube de un nodo. La fase original
@@ -47,7 +48,7 @@ comandos en [deploy/README.md](./deploy/README.md) y los procedimientos en
 
 | Área | Elección | Motivo |
 |---|---|---|
-| Clúster | **K3s** (objetivo: 1 server + 2 agents; Minikube de un nodo para la implementación funcional actual) | Ligero y multinodo. Esta topología no tiene control plane HA; etcd HA requiere tres nodos server. |
+| Clúster | **K3s** (objetivo inmediato: 1 server + 1 agent; posible tercer agent en VM después; Minikube de un nodo para la implementación funcional actual) | Ligero y multinodo. Dos nodos no ofrecen control plane HA; etcd HA requiere tres nodos server. |
 | IaC | **Terraform** (compatible con OpenTofu) | Proveedores consolidados para hosts K3s, Helm, Kubernetes y recursos cloud/VM. |
 | Despliegue | **kubectl + Kustomize** | Se revisa y aplica explícitamente desde el equipo operador; GitOps es opcional y se omite. |
 | CI/CD | **GitHub Actions + GHCR** | Pruebas, escaneo, publicación, SBOM y firma de imágenes; no tiene acceso al clúster local. |
@@ -64,7 +65,7 @@ flowchart LR
     operador[Operador local] -->|revisa y aplica Kustomize| k3s
     tf[Terraform local] -->|aprovisiona nodos K3s| k3s
 
-    subgraph k3s["Clúster K3s (1 server + 2 agents)"]
+    subgraph k3s["Clúster K3s inmediato (1 server + 1 agent)"]
         ing[Ingress + TLS] --> web[Deployment Nginx]
         ing --> api[Deployment API]
         api --> redis[(Redis HA)]
@@ -131,9 +132,9 @@ flowchart LR
 > **Decisiones tomadas:** para desarrollo se eligió KVM/libvirt local,
 > Terraform CLI ejecutado en este equipo y estado local independiente para
 > `dev` para un diseño anterior de tres servers etcd. La topología objetivo
-> actual de un server y dos agents no se ha desplegado; su procedimiento y
+> inmediata de un server y un agent no se ha desplegado; su procedimiento y
 > precondiciones de red están en
-> [la guía K3s de tres nodos](./infra/k3s/GUIA-CLUSTER-3-NODOS.md). La
+> [la guía K3s de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md). La
 > configuración Terraform existente está en
 > [infra/terraform](./infra/terraform). El estado local registra tres VM de
 > 2 GiB, actualmente apagadas; KVM/libvirt están disponibles. No se verificó
@@ -195,8 +196,8 @@ flowchart LR
   kubeconform, además de `terraform validate`, TFLint y Checkov.
 - [x] Configurar el workflow para que, tras el CI exitoso en `main` o tags
   `v*`, publique en GHCR con etiquetas SHA/semver, SBOM y procedencia BuildKit,
-  y firme digests con cosign keyless usando OIDC de GitHub Actions. El primer
-  release aún depende de ejecutar el workflow en GitHub.
+  y firme digests con cosign keyless usando OIDC de GitHub Actions. Validado
+  con una ejecución exitosa de publicación en GitHub Actions el 29/11/2026.
 - [x] Mantener el despliegue manual y revisado con `kubectl`; Actions no tiene
   acceso al clúster local ni aplica Terraform.
 - [ ] Configurar protección de rama y permisos/visibilidad de paquetes en
@@ -291,11 +292,11 @@ flowchart LR
 - [x] Mantener el usuario de MongoDB con rol `readWrite` solo en la base de
   reseñas, y proteger Redis con ACL: usuario local sin acceso por defecto y
   permisos de comando/clave limitados a la caché del catálogo.
-- [ ] Reducir los privilegios de MariaDB a lectura para el API. El usuario
-  actual solo tiene alcance sobre la base del catálogo, pero recibe permisos
-  amplios allí y también lo usa `init-db.js` para crear el esquema. Separar
-  primero la identidad de bootstrap de la identidad runtime; no revocar
-  permisos del volumen existente a ciegas.
+- [ ] Aplicar y verificar la separación de credenciales de MariaDB en Minikube.
+  El overlay y los scripts ahora preparan `store_api_ro` con `SELECT` únicamente;
+  falta aplicar el bootstrap al PVC existente, comprobar que lecturas pasan y
+  escrituras se rechazan. La identidad heredada se elimina solo después del
+  rollout del API; Compose conserva su cuenta independiente.
 - [ ] Autenticación de API y limitación de tasa en Ingress. El overlay local no
   tiene Ingress ni un limitador global; no se presenta un límite por réplica
   como protección distribuida.

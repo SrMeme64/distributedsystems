@@ -22,7 +22,7 @@ mantienen en los documentos enlazados.
 | [Guía del laboratorio](resilience-lab/README.md) | Inicio del dashboard, uso de ApacheBench, Siege, JMeter y Chaos Monkey. |
 | [Guía de las tres PoC LAN](PoCs/README.md) | Pasos para ejecutar carga, failover por capas y caos con un host y un cliente. |
 | [Despliegue local en Kubernetes](deploy/README.md) | Minikube, Kustomize y límites del entorno de desarrollo local. |
-| [Guía K3s de tres nodos](infra/k3s/GUIA-CLUSTER-3-NODOS.md) | Topología con server Linux, VM local y agente Ubuntu/WSL2 en Windows 11; incluye validación de red pública. |
+| [Guía K3s de dos nodos](infra/k3s/GUIA-CLUSTER-2-NODOS.md) | Topología inmediata: server en Linux Mint de Javier y agent Ubuntu/WSL2 en Windows 11 de Adriana; incluye validación de red pública/hotspot. |
 | [Runbooks](deploy/RUNBOOKS.md) | Despliegue, reversión, pérdida de nodo, cola acumulada e incidentes. |
 
 ## Alcance implementado y límites
@@ -36,12 +36,12 @@ propios datos. El estado verificado de Kubernetes está en el perfil
 | Fase del plan | Qué sí está implementado localmente | Qué no demuestra o sigue pendiente |
 |---|---|---|
 | 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks, configuración por entorno y etiquetas SHA/semver para releases. | GHCR requiere que el workflow de GitHub se ejecute y que la visibilidad de paquetes se configure para el uso previsto. |
-| 1. Infraestructura | Minikube de un nodo con la aplicación operativa. La topología objetivo documentada es un K3s server Linux físico, un agent Ubuntu en VM local y un agent Ubuntu/WSL2 en la laptop Windows 11 de Adriana. | El clúster de tres nodos no está desplegado. Falta validar tráfico cifrado entre peers en la red pública, acceso LAN de WSL2 y una IP alcanzable para la VM. Un server + dos agents no es control plane HA; las tres VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
+| 1. Infraestructura | Minikube de un nodo con la aplicación operativa. La topología inmediata propuesta es K3s con server en Linux Mint de Javier y agent Ubuntu/WSL2 en Windows 11 de Adriana. | El clúster de dos nodos no está desplegado. Falta validar conectividad entre pares (o VPN), acceso a WSL2 y tráfico WireGuard. Un server + un agent no es control plane HA; una VM adicional queda aplazada y las VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
 | 2. Kubernetes | Kustomize despliega web/API, MariaDB, MongoDB, Redis y RabbitMQ; sondas, PVC, worker y telemetría funcionan. | Operadores y bases en HA, Ingress productivo y NetworkPolicies efectivas. HPA no se instala: no hay Metrics Server ni capacidad de escalar un nodo. |
 | 3. Colas | RabbitMQ local, reseñas asíncronas, idempotencia, reintentos, DLQ, métricas y alertas de backlog/DLQ probados con smoke. | RabbitMQ de tres réplicas/quorum y objetivo/alerta de retraso de consumo acordado. |
-| 4. CI/CD | El workflow está configurado para validar, escanear con Trivy, validar Kustomize/kubeconform/Terraform y, al pasar en GitHub, publicar en GHCR, adjuntar SBOM/procedencia y firmar digests con cosign. | Falta una ejecución remota exitosa del release y configurar visibilidad/permisos de paquetes. El despliegue del clúster sigue siendo manual; Kyverno no verifica firmas en admisión. |
+| 4. CI/CD | CI y publicación remota validados el 29/11/2026: pruebas, escaneos, validación de manifiestos/Terraform, imágenes GHCR, SBOM/procedencia y firma cosign. | Falta protección de rama y comprobar acceso/visibilidad de paquetes para otros colaboradores. El despliegue sigue siendo manual; Kyverno no verifica firmas en admisión. |
 | 5. Observabilidad | LGTM local activo con límite de 2 GiB; smoke completo confirma trazas, dashboard y métricas/alertas Prometheus para RabbitMQ. | Faltan Alertmanager, telemetría del clúster, producción y validar SLO con tráfico sostenido; detener LGTM cuando no se use para liberar recursos. |
-| 6. Seguridad | Demo Wazuh 4.14.11, FIM de prueba, tokens de ServiceAccount deshabilitados donde no se requieren; MongoDB usa rol `readWrite` en su base y Redis ACL restringe comandos y claves del API. | Wazuh no inspecciona el host; FIM solo cubre carpeta efímera. MariaDB conserva permisos amplios dentro de la base porque comparte identidad con `init-db.js`; faltan separar bootstrap/runtime, RBAC completo, NetworkPolicies verificadas, TLS de Ingress, autenticación/límite de tasa y política de admisión cosign. |
+| 6. Seguridad | Demo Wazuh 4.14.11, FIM de prueba, tokens de ServiceAccount deshabilitados donde no se requieren; MongoDB y Redis tienen permisos locales acotados. Se preparó un usuario runtime de MariaDB de solo lectura, aún pendiente de aplicar y validar en el PVC existente. | Wazuh no inspecciona el host; FIM solo cubre carpeta efímera. Faltan validar el cambio de MariaDB, RBAC completo, NetworkPolicies, TLS de Ingress, autenticación/límite de tasa y política de admisión cosign. |
 | 7. Validación | Smoke de extremo a extremo, prueba de recuperación de un Pod API, medición fría/caliente, respaldo/restauración aislada de MariaDB, MongoDB y definiciones RabbitMQ; runbooks. | No hay migración de datos Compose, failover del nodo ni SLO sostenido; no se respaldan mensajes RabbitMQ en tránsito. |
 
 La fase original 5 (Flux/GitOps) es opcional por indicación del docente y se
@@ -207,7 +207,7 @@ en [deploy/README.md](deploy/README.md).
 Estos pasos inician el stack Compose de desarrollo; no instalan un nodo K3s.
 Para que la laptop Windows 11 de Adriana participe como agente Linux en el
 clúster, consulta la
-[guía K3s de tres nodos](infra/k3s/GUIA-CLUSTER-3-NODOS.md).
+[guía K3s de dos nodos](infra/k3s/GUIA-CLUSTER-2-NODOS.md).
 
 **Requisitos:** Windows 10/11, Docker Desktop con Compose v2 y PowerShell.
 Desde PowerShell, en la raíz del repositorio:

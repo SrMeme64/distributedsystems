@@ -61,9 +61,11 @@ minikube start --profile=distributed-local-one-node --driver=docker --nodes=1 --
 ./deploy/observability/start-local.sh
 kubectl apply -k deploy/overlays/local
 kubectl -n store rollout status statefulset/mariadb --timeout=5m
+./deploy/scripts/bootstrap-mariadb-runtime-user.sh
 kubectl -n store rollout status statefulset/mongodb --timeout=5m
 kubectl -n store rollout status statefulset/rabbitmq --timeout=5m
 kubectl -n store rollout status deployment/api --timeout=5m
+./deploy/scripts/bootstrap-mariadb-runtime-user.sh --remove-legacy-user
 kubectl -n store rollout status deployment/review-worker --timeout=5m
 kubectl -n store rollout status deployment/web --timeout=5m
 kubectl -n store port-forward service/web 8080:80
@@ -95,12 +97,25 @@ desarrollo a través de `kubectl port-forward`, no un SLO de producción.
 `deploy/overlays/local/secrets/redis.secret`, ignorado por Git. Redis desactiva
 el usuario `default`; el API se autentica con el usuario `store-api`, limitado
 a comandos de caché y al prefijo `store:products:cheapest*`. MongoDB usa un rol
-`readWrite` limitado a su base de reseñas. MariaDB limita la cuenta de
-aplicación a la base del catálogo, pero mantiene permisos amplios dentro de
-ella porque comparte identidad con `init-db.js`; separar bootstrap y runtime
-es una mejora pendiente. Verifica los límites de Redis con
+`readWrite` limitado a su base de reseñas. La configuración de Kubernetes
+prepara MariaDB para usar un
+usuario runtime separado de la cuenta root, con contraseña aleatoria y
+restringido a `SELECT` en el catálogo. El bootstrap se ejecuta con el usuario
+root desde el script local. El primer paso crea la cuenta de solo lectura;
+después del rollout completo del API, `--remove-legacy-user` retira la cuenta
+de aplicación heredada del volumen Minikube y elimina los Secrets antiguos
+generados que conservaban esas credenciales. Así los Pods antiguos conservan
+acceso hasta ser reemplazados. No cambia las credenciales del stack Compose.
+Los secretos del API, root de MariaDB y runtime de MariaDB permanecen separados en
+`api.secret`, `mariadb.secret` y `mariadb-runtime.secret`, respectivamente.
+Repite el bootstrap normal después de regenerar el secreto runtime y la opción
+de limpieza solo después de comprobar el rollout. Verifica los permisos
+efectivos después del rollout con
+`./deploy/scripts/test-mariadb-readonly.sh`. Verifica los límites de Redis con
 `./deploy/scripts/test-redis-acl.sh`; el control confirma que el acceso anónimo
-y las claves fuera del prefijo son rechazados.
+y las claves fuera del prefijo son rechazados. **En el perfil Minikube actual
+este cambio aún no se ha aplicado al PVC existente**; primero debe iniciarse el
+perfil y seguirse la secuencia de despliegue anterior.
 
 ## Respaldo local
 
@@ -286,9 +301,10 @@ perfil Minikube ni los PVC sin tener un respaldo.
 **Nota:** la raíz Terraform `infra/terraform/envs/dev` es un diseño anterior
 de tres servidores K3s en red NAT. No implementa la topología de equipo
 solicitada y la laptop en la red pública no puede alcanzar esa red. Para
-la propuesta de un server físico y dos agents, consulta la
-[guía K3s de tres nodos](../infra/k3s/GUIA-CLUSTER-3-NODOS.md); aún falta
-validar la conectividad.
+la propuesta inmediata de un server en Linux Mint y un agent Ubuntu/WSL2,
+consulta la
+[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md); aún falta
+validar la conectividad entre pares.
 
 La infraestructura K3s con KVM/libvirt se prepara por separado con Terraform
 CLI local. Consulta [infra/terraform](../infra/terraform) antes de instalar o

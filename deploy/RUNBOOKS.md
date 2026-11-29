@@ -82,16 +82,17 @@ antes de restaurar una snapshot.
 
 Esta sección corresponde a las tres VM server de
 `infra/terraform/envs/dev`; ese diseño anterior no se ha validado en ejecución.
-No describe la topología solicitada de un server físico y dos agents.
+No describe la topología inmediata de un server en Linux Mint y un agent en
+WSL2.
 
-### Topología objetivo: un server y dos agents
+### Topología inmediata: un server y un agent
 
 Este clúster aún no está desplegado. Consulta la
-[guía K3s de tres nodos](../infra/k3s/GUIA-CLUSTER-3-NODOS.md) para comprobar
-primero la conectividad de la red pública, la VM y WSL2. No uses el
-procedimiento de quorum etcd anterior: un solo server no tiene control plane
-HA. Si ese host o la red falla, el API o la comunicación entre nodos puede
-quedar fuera de servicio.
+[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md) para comprobar
+primero la conectividad entre Linux Mint y WSL2. No uses el procedimiento de
+quorum etcd anterior: un solo server no tiene control plane HA. Si ese host o
+la red falla, el API o la comunicación entre nodos puede quedar fuera de
+servicio.
 
 ## Acumulación de cola
 

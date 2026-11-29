@@ -16,6 +16,9 @@ secretGenerator:
   - name: mariadb-secrets
     envs:
       - secrets/mariadb.secret
+  - name: mariadb-runtime-secrets
+    envs:
+      - secrets/mariadb-runtime.secret
   - name: mongodb-secrets
     envs:
       - secrets/mongodb.secret
