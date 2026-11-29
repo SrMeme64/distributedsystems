@@ -22,7 +22,8 @@ mantienen en los documentos enlazados.
 | [Guía del laboratorio](resilience-lab/README.md) | Inicio del dashboard, uso de ApacheBench, Siege, JMeter y Chaos Monkey. |
 | [Guía de las tres PoC LAN](PoCs/README.md) | Pasos para ejecutar carga, failover por capas y caos con un host y un cliente. |
 | [Despliegue local en Kubernetes](deploy/README.md) | Minikube, Kustomize y límites del entorno de desarrollo local. |
-| [Guía K3s de dos nodos](infra/k3s/GUIA-CLUSTER-2-NODOS.md) | Topología inmediata: server en Linux Mint de Javier y agent Ubuntu/WSL2 en Windows 11 de Adriana; incluye validación de red pública/hotspot. |
+| [Guía K3s de dos nodos](infra/k3s/GUIA-CLUSTER-2-NODOS.md) | Estado del clúster Linux Mint + Windows 11/WSL2 por LAN Telmex y validación de red entre Pods. |
+| [Diagnóstico para Copilot en la PC de Adriana](infra/k3s/TAREAS-COPILOT-ADRIANA.md) | Comprobaciones de WireGuard y firewall necesarias para resolver la prueba Pod-a-Pod. |
 | [Runbooks](deploy/RUNBOOKS.md) | Despliegue, reversión, pérdida de nodo, cola acumulada e incidentes. |
 
 ## Alcance implementado y límites
@@ -30,13 +31,16 @@ mantienen en los documentos enlazados.
 Hay dos recorridos locales distintos: el stack original Docker Compose y una
 implementación de migración que se ejecuta en Minikube. Para no competir por
 memoria, se detiene Compose antes de iniciar Kubernetes; ambos conservan sus
-propios datos. El estado verificado de Kubernetes está en el perfil
-`distributed-local-one-node`, no en el perfil antiguo de tres nodos.
+propios datos. La aplicación funcional fue validada en el perfil Minikube
+`distributed-local-one-node`, actualmente detenido. También se instaló K3s
+`v1.37.2+k3s1` en Linux Mint y su nodo `linux-server` está `Ready`; todavía
+no se han desplegado ahí las cargas del proyecto ni unido el agent de WSL2.
+El perfil antiguo Minikube de tres nodos sigue detenido.
 
 | Fase del plan | Qué sí está implementado localmente | Qué no demuestra o sigue pendiente |
 |---|---|---|
 | 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks, configuración por entorno y etiquetas SHA/semver para releases. | GHCR requiere que el workflow de GitHub se ejecute y que la visibilidad de paquetes se configure para el uso previsto. |
-| 1. Infraestructura | Minikube de un nodo con la aplicación operativa. La topología inmediata propuesta es K3s con server en Linux Mint de Javier y agent Ubuntu/WSL2 en Windows 11 de Adriana. | El clúster de dos nodos no está desplegado. Falta validar conectividad entre pares (o VPN), acceso a WSL2 y tráfico WireGuard. Un server + un agent no es control plane HA; una VM adicional queda aplazada y las VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
+| 1. Infraestructura | Aplicación validada en Minikube de un nodo (perfil detenido). K3s `v1.37.2+k3s1`: server `linux-server` y agent Ubuntu/WSL2 `adriana-win11-wsl` aparecen `Ready` en la LAN Telmex; UDP 51820 tuvo prueba de transporte. | La prueba HTTP Pod-a-Pod expiró y el handshake WireGuard aún no se confirmó desde el server; no desplegar cargas hasta resolverlo. No exponer el API fuera de la LAN. Un server + un agent no es control plane HA; una VM adicional queda aplazada y las VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
 | 2. Kubernetes | Kustomize despliega web/API, MariaDB, MongoDB, Redis y RabbitMQ; sondas, PVC, worker y telemetría funcionan. | Operadores y bases en HA, Ingress productivo y NetworkPolicies efectivas. HPA no se instala: no hay Metrics Server ni capacidad de escalar un nodo. |
 | 3. Colas | RabbitMQ local, reseñas asíncronas, idempotencia, reintentos, DLQ, métricas y alertas de backlog/DLQ probados con smoke. | RabbitMQ de tres réplicas/quorum y objetivo/alerta de retraso de consumo acordado. |
 | 4. CI/CD | CI y publicación remota validados el 29/11/2026: pruebas, escaneos, validación de manifiestos/Terraform, imágenes GHCR, SBOM/procedencia y firma cosign. | Falta protección de rama y comprobar acceso/visibilidad de paquetes para otros colaboradores. El despliegue sigue siendo manual; Kyverno no verifica firmas en admisión. |

@@ -300,11 +300,11 @@ perfil Minikube ni los PVC sin tener un respaldo.
 
 **Nota:** la raíz Terraform `infra/terraform/envs/dev` es un diseño anterior
 de tres servidores K3s en red NAT. No implementa la topología de equipo
-solicitada y la laptop en la red pública no puede alcanzar esa red. Para
+solicitada y su red NAT es independiente de la LAN Telmex. Para
 la propuesta inmediata de un server en Linux Mint y un agent Ubuntu/WSL2,
 consulta la
 [guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md); aún falta
-validar la conectividad entre pares.
+unir el agent y validar la conectividad entre pares.
 
 La infraestructura K3s con KVM/libvirt se prepara por separado con Terraform
 CLI local. Consulta [infra/terraform](../infra/terraform) antes de instalar o

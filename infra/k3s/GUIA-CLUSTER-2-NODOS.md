@@ -1,16 +1,17 @@
 # Guía objetivo: K3s de dos nodos entre dos equipos
 
-> **Estado:** diseño y procedimiento pendientes de validación en los equipos.
-> No se ha instalado ni unido este clúster. Primero hay que demostrar
-> conectividad segura entre ambos equipos en la red elegida.
+> **Estado al 29/11/2026:** K3s `v1.37.2+k3s1` está instalado en Linux Mint
+> de Javier y ambos nodos están `Ready`. La prueba UDP de WireGuard pasó,
+> pero una solicitud HTTP Pod-a-Pod expiró; no desplegar la aplicación hasta
+> confirmar el handshake WireGuard y corregir la conectividad entre Pods.
 
-## Topología inmediata
+## Topología actual
 
 ```text
-Red elegida (hotspot o red pública; tráfico entre clientes por validar)
-├── Laptop Linux Mint de Javier: K3s server (control plane)
+Red local del router Telmex
+├── Laptop Linux Mint de Javier, conectada por Wi-Fi: K3s server
 └── PC Windows 11 de Adriana
-    └── Ubuntu 24.04 en WSL2: K3s agent Linux
+    └── conectada por Ethernet; Ubuntu 24.04 en WSL2 será el K3s agent
 ```
 
 Son dos **nodos Kubernetes**: un servidor K3s y un agente. No es alta
@@ -29,41 +30,23 @@ documenta nodos Windows para Windows Server 2022/2025, no Windows 11. WSL2
 permite ejecutar el agente Linux, pero su uso como nodo remoto de K3s aún debe
 validarse en esa PC y no equivale a un servidor Linux dedicado.
 
-## Antes de instalar: criterio de seguir o detenerse
+K3s está configurado con Flannel `wireguard-native`, que cifra el tráfico de
+red entre Pods mediante WireGuard (UDP 51820). La LAN Telmex es el enlace entre
+equipos; no configuren port forwarding ni expongan el API a Internet. Si los
+nodos se conectan desde redes distintas, primero acuerden una VPN privada y
+validen el transporte por ella.
 
-Una red pública puede permitir Internet y FTP, pero bloquear la comunicación
-entre clientes o UDP. FTP normalmente usa TCP 21 y canales de datos propios;
-no demuestra que los puertos/protocolos de K3s estén permitidos. También pueden
-cambiar las direcciones IP al reconectar. No instalen K3s hasta confirmar
-estos puntos con ambos equipos conectados a la misma red:
+## Antes de desplegar cargas: validar la red de Pods
 
-1. Anoten la IPv4 y máscara/subred que realmente recibe cada nodo. No supongan
-   una subred predeterminada.
-2. Desde cada equipo, comprueben que puede alcanzar la dirección de los otros.
-   ICMP (`ping`) puede estar bloqueado; validen además los puertos y protocolos
-   requeridos abajo.
-3. La PC de Adriana debe poder alcanzar la laptop Linux por TCP 6443. La
-   laptop Linux también debe poder alcanzar la IP de WSL2.
-4. En esta red, comprueben UDP 51820 en ambos sentidos antes de instalar K3s
-   con WireGuard. Una prueba práctica es usar `iperf3` en el puerto 51820
-   antes de instalar K3s: en el receptor
-   `iperf3 -s -p 51820`, y en el emisor
-   `iperf3 -c <IP_RECEPTOR> -u -p 51820 -b 1M -t 3`. Repitan cambiando el
-   receptor. `iperf3` también usa TCP 51820 para controlar la prueba; si lo
-   abren temporalmente, limítenlo a los peers y retiren esa regla al terminar.
-   Detengan `iperf3` antes de iniciar K3s.
-5. Si la red pública o el hotspot aísla clientes, las pruebas fallan o WSL2
-   no tiene una IP alcanzable desde la laptop Linux, **deténganse**. Usen una
-   red local que permita comunicación entre pares o acuerden una VPN de malla
-   y vuelvan a validar los puertos. No expongan el API ni el tráfico de nodos
-   a Internet.
-
-En una red pública no usaremos el VXLAN predeterminado sin cifrar. La opción
-preferida para este diseño es el backend `wireguard-native` de Flannel, que
-cifra el tráfico entre nodos. Requiere que el kernel WireGuard esté disponible
-en ambos nodos (incluido WSL2) y que UDP 51820 pase entre ellos. Si WSL2 no lo
-soporta o la red lo bloquea, no cambien a VXLAN abierto: usen una red privada
-confiable o una VPN de malla aprobada y vuelvan a validar el recorrido.
+Ambos equipos deben estar en la misma LAN Telmex y poder comunicarse entre sí.
+La conectividad TCP 6443 y el transporte UDP 51820 ya se probaron, pero eso no
+demuestra que los paquetes de Pods viajen por WireGuard. Confirmen el
+handshake en ambos nodos y prueben una solicitud entre dos Pods, uno por nodo.
+En la laptop Linux se debe reservar la IP del server en el router para que no
+cambie.
+Cuando el handshake esté confirmado, ejecuten
+`./infra/k3s/test-pod-network.sh` desde el server; comprueba HTTP Pod-a-Pod en
+ambas direcciones y limpia los Pods temporales al terminar.
 
 Puertos necesarios para esta propuesta:
 
@@ -74,26 +57,9 @@ Puertos necesarios para esta propuesta:
 | 51821 | UDP | Ambos nodos entre sí, si se usa IPv6 | Flannel WireGuard (IPv6) |
 | 10250 | TCP | Ambos nodos entre sí | Kubelet/metrics-server, si se usa |
 
-Limiten las reglas de firewall a la IP del otro nodo, no a toda la red
-pública. No abran UDP 8472 ni 51820 a cualquier origen. Los puertos 2379–2380
-no corresponden a esta topología: solo se necesitan entre servidores cuando
-se configura HA con etcd integrado.
-
-La red puede reasignar IPs. Si no permite reservas DHCP, registren las
-direcciones de cada sesión y vuelvan a validar la conectividad al reconectar;
-actualicen las reglas de firewall limitadas a IPs concretas. No configuren una
-IP estática sin confirmar que pertenece a la subred y no colisiona con DHCP.
-
-Para probar el transporte UDP, si aún no tienen `iperf3`, instálenlo antes de
-K3s en ambos nodos Ubuntu/Linux:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y iperf3
-```
-
-La descarga usa el Internet de la red elegida; hagan esta instalación una vez
-por equipo y consideren el consumo de datos.
+Permitan estos puertos solo entre los dos equipos y no creen reglas de
+port-forwarding desde Internet. Los puertos 2379–2380 no corresponden a esta
+topología: solo se necesitan entre servidores cuando se configura HA con etcd.
 
 ## Preparación de recursos
 
@@ -120,45 +86,26 @@ su consumo. Para repartir réplicas sin estado habrá que revisar o añadir
 `topologySpreadConstraints`/anti-affinity y medir cada nodo. Las bases y colas
 con PVC local no se mueven a otro equipo automáticamente si su nodo falla.
 
-## Nodo 1: server en la laptop Linux Mint de Javier
+## Nodo 1: server Linux Mint de Javier (ya instalado)
 
-Usen una dirección que la PC de Adriana pueda alcanzar. La configuración
-actual de Minikube no es este server; no ejecuten ambos clústeres a la vez
-durante la primera prueba.
+El servicio K3s `v1.37.2+k3s1` ya está activo. El nodo `linux-server` está
+`Ready`; su IP actual se configuró como `node-ip` y `tls-san` en
+`/etc/rancher/k3s/config.yaml`. Esa IP se asigna por DHCP, así que creen una
+reserva DHCP en el router para que no cambie. No vuelvan a ejecutar el
+instalador del server.
 
-1. Instalen K3s con una versión aprobada y anoten la versión exacta para
-   instalar la misma en el agente.
-2. Configuren el firewall de Linux Mint para permitir TCP 6443 desde la IP de
-   WSL2 y UDP 51820/TCP 10250 solo entre los dos nodos.
-3. Creen y editen `/etc/rancher/k3s/config.yaml`:
-   ```bash
-   sudo install -d -m 700 /etc/rancher/k3s
-   sudoedit /etc/rancher/k3s/config.yaml
-   ```
+Para comprobar estado y versión:
 
-   Introduzcan estos valores:
+```bash
+sudo k3s kubectl get nodes -o wide
+k3s --version
+sudo systemctl status k3s --no-pager
+```
 
-   ```yaml
-   node-ip: <IP_LINUX_SERVER>
-   node-name: linux-server
-   flannel-backend: wireguard-native
-   write-kubeconfig-mode: "0600"
-   ```
+Desde PowerShell en la PC de Adriana, antes de unir el agente, comprueben:
+`Test-NetConnection <IP_LINUX_SERVER> -Port 6443`.
 
-4. Instalen K3s server en esa versión y revisen el nodo:
-
-   ```bash
-   curl -sfL https://get.k3s.io | \
-     sudo INSTALL_K3S_VERSION="<VERSION_APROBADA>" sh -s - server
-   sudo systemctl status k3s --no-pager
-   sudo k3s kubectl get nodes -o wide
-   ```
-
-   La configuración `server` no debe incluir `cluster-init` para esta
-   topología de un solo server.
-5. Desde la PC de Adriana, comprueben el endpoint:
-   `Test-NetConnection <IP_LINUX_SERVER> -Port 6443`.
-6. Obtengan el token del nodo en una terminal local del server:
+Obtengan el token del nodo en una terminal local del server:
 
    ```bash
    sudo cat /var/lib/rancher/k3s/server/node-token
@@ -169,6 +116,11 @@ durante la primera prueba.
    repositorio.
 
 ## Nodo 2: PC Windows 11 de Adriana (Ubuntu en WSL2)
+
+El agente ya se unió y el nodo `adriana-win11-wsl` está `Ready`. Si necesitan
+diagnosticar el fallo Pod-a-Pod, sigan la
+[tarea de diagnóstico para Copilot en esta PC](./TAREAS-COPILOT-ADRIANA.md);
+no reinstalen K3s ni compartan el token.
 
 ### 1. Instalar WSL2 y Ubuntu
 
@@ -188,7 +140,7 @@ lo pide y completen la creación del usuario Linux.
 ### 2. Activar red accesible desde la LAN y systemd
 
 Windows 11 22H2 o posterior permite el modo de red `mirrored` de WSL, que
-habilita acceso desde la LAN. En `%UserProfile%\.wslconfig`, agreguen estas
+permite que WSL acceda a la red LAN. En `%UserProfile%\.wslconfig`, agreguen estas
 líneas a la sección `[wsl2]` existente; si el archivo o la sección ya existen,
 intégrenlas sin borrar las demás opciones:
 
@@ -222,9 +174,9 @@ hostname -I
 ip -4 route
 ```
 
-No usen una dirección NAT privada de WSL. Aunque el modo `mirrored` habilita
-acceso LAN, deben comprobar desde la laptop Linux que esa IP de WSL es
-realmente alcanzable en la red elegida.
+Comprueben desde la laptop Linux que el agente WSL2 puede comunicarse con el
+server en la LAN. La dirección que K3s anuncie debe ser alcanzable desde la
+otra computadora; no asuman que cualquier IP de `hostname -I` sirve.
 
 Para identificar la dirección de salida hacia el server, ejecuten
 `ip -4 route get <IP_LINUX_SERVER>` y utilicen la dirección indicada como
@@ -233,9 +185,9 @@ Para identificar la dirección de salida hacia el server, ejecuten
 ### 3. Permitir solo los puertos del nodo en el firewall de WSL
 
 En PowerShell como administrador, reemplacen el marcador por la IP real
-del server. Estas reglas permiten solo a ese peer alcanzar UDP
-51820 y TCP 10250 en el firewall Hyper-V de WSL; actualícenlas si cambian las
-IPs. No cambien la acción global predeterminada del firewall:
+del server. Estas reglas permiten solo a ese peer alcanzar UDP 51820 para
+Flannel WireGuard y TCP 10250 en el firewall Hyper-V de WSL; actualícenlas si
+cambian las IPs. No cambien la acción global predeterminada del firewall:
 
 ```powershell
 $peerIps = @("<IP_LINUX_SERVER>")
@@ -322,11 +274,10 @@ En el equipo Linux server, con su kubeconfig local:
 sudo k3s kubectl get nodes -o wide
 ```
 
-El resultado esperado son dos nodos `Ready`: `linux-server` y
-`adriana-win11-wsl`. Comprueben también que las direcciones mostradas
-coinciden con las IPs alcanzables desde el otro nodo. Un nodo `Ready` por sí
-solo no demuestra que Flannel pueda transportar tráfico entre Pods: antes de
-desplegar la aplicación, validen comunicación Pod-a-Pod entre ambos nodos.
+Los dos nodos `linux-server` y `adriana-win11-wsl` ya aparecen `Ready`, pero
+eso no demuestra que Flannel pueda transportar tráfico entre Pods. La prueba
+HTTP Pod-a-Pod actual expiró; resuelvan y repitan esa prueba antes de
+desplegar la aplicación.
 
 Si la PC de Adriana se apaga o pierde la red, su agente quedará `NotReady`;
 si la laptop Linux se apaga, se pierde además el control plane. Este arreglo

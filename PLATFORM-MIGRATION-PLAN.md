@@ -20,21 +20,27 @@ tienda, trazas, dashboard y métricas HTTP y de profundidad/DLQ de RabbitMQ.
 Nginx propaga contexto W3C, pero no produce spans propios con la imagen actual.
 
 La topología inmediata acordada es un clúster K3s de dos nodos: server en la
-laptop Linux Mint de Javier y agent Ubuntu/WSL2 en la PC Windows 11 de Adriana.
-Está documentada en
-[la guía de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md), pero aún no se ha
-desplegado: falta validar la conectividad directa o por VPN entre ambos
-equipos, el acceso a WSL2 y UDP WireGuard cifrado. Es un server más un agent,
-no un control plane HA. La VM Ubuntu en la laptop Linux se aplaza y podría
-añadirse después como tercer agent, una vez comprobados recursos y red. Las
-tres VMs Terraform con etcd integrado pertenecen a un diseño anterior en una
-red NAT aislada y no implementan esta topología.
+laptop Linux Mint de Javier y agent Ubuntu/WSL2 en la PC Windows 11 de Adriana,
+ambos en la LAN del router Telmex (server por Wi-Fi, PC por Ethernet). El
+server K3s `v1.37.2+k3s1` ya está instalado y `linux-server` está `Ready`;
+el agent `adriana-win11-wsl` también está `Ready`. UDP 51820 pasó una prueba
+de transporte, pero la primera solicitud HTTP Pod-a-Pod expiró y el server
+reporta que aún falta confirmar el handshake WireGuard; no se desplegarán
+cargas hasta resolverlo. La configuración actual usa Flannel
+`wireguard-native`; no se debe exponer el API fuera de la LAN ni hacer
+port-forwarding. Está documentada en
+[la guía de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md). Es un server más
+un agent, no un control plane HA. La VM Ubuntu en la laptop Linux se aplaza y
+podría añadirse después como tercer agent, una vez comprobados recursos y red.
+Las tres VMs Terraform con etcd integrado pertenecen a un diseño anterior en
+una red NAT aislada y no implementan esta topología.
 
 Esto no es una migración a producción: los datos de Compose no se migraron y
 la validación del nuevo clúster K3s de dos nodos, HA de RabbitMQ/bases de
 datos y LGTM de producción siguen pendientes. Terraform ya creó localmente
-tres VM de 2 GiB del diseño anterior, pero están apagadas; la única
-implementación en ejecución es el perfil Minikube de un nodo. La fase original
+tres VM de 2 GiB del diseño anterior, pero están apagadas; la aplicación
+funcional sigue en el perfil Minikube de un nodo (actualmente detenido), y el
+K3s recién instalado todavía no tiene las cargas del proyecto. La fase original
 5 (Flux/GitOps) es opcional según
 la indicación docente y se excluyó intencionalmente; no es un pendiente del
 proyecto. Tampoco
@@ -115,11 +121,11 @@ flowchart LR
 - [x] Aprovisionar tres VM locales de 2 GiB con libvirt para el diseño
   anterior de tres servidores etcd; están creadas y apagadas. No son los tres
   nodos de la nueva topología objetivo.
-- [ ] Desplegar y validar la topología solicitada de un server físico y dos
-  agents (VM Ubuntu local y Ubuntu/WSL2 en Windows 11). Requiere superar las
-  pruebas de conectividad segura de la red pública y dar a la VM una IP
-  alcanzable; la guía explica los límites y los pasos. Esta topología no
-  proporciona HA del control plane.
+- [ ] Completar y validar la topología inmediata de un server físico y un
+  agent Ubuntu/WSL2 en Windows 11. Ambos nodos K3s aparecen `Ready`; falta
+  resolver y validar tráfico Pod-a-Pod en la LAN Telmex. Una VM
+  Ubuntu local queda como ampliación opcional, no requisito actual. Esta
+  topología no proporciona HA del control plane.
 - [x] Mantener el estado local de `dev` excluido de Git y protegido con
   permisos de usuario.
 - [ ] Elegir un backend remoto con cifrado, versionado y bloqueo antes de

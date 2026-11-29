@@ -87,9 +87,9 @@ WSL2.
 
 ### Topología inmediata: un server y un agent
 
-Este clúster aún no está desplegado. Consulta la
+El server K3s ya está instalado; falta unir y validar el agent WSL2. Consulta la
 [guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md) para comprobar
-primero la conectividad entre Linux Mint y WSL2. No uses el procedimiento de
+la conectividad entre Linux Mint y WSL2. No uses el procedimiento de
 quorum etcd anterior: un solo server no tiene control plane HA. Si ese host o
 la red falla, el API o la comunicación entre nodos puede quedar fuera de
 servicio.

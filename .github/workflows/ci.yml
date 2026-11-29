@@ -89,6 +89,7 @@ jobs:
           bash -n deploy/scripts/build-images.sh
           bash -n deploy/scripts/bootstrap-mariadb-runtime-user.sh
           bash -n deploy/scripts/test-mariadb-readonly.sh
+          bash -n infra/k3s/test-pod-network.sh
           bash -n deploy/scripts/deploy-ghcr.sh
           bash -n deploy/scripts/test-deploy-ghcr.sh
           bash deploy/scripts/test-deploy-ghcr.sh
