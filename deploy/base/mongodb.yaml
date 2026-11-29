@@ -25,6 +25,7 @@ spec:
       labels:
         app.kubernetes.io/name: mongodb
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: mongodb
           image: mongo:8.0.17

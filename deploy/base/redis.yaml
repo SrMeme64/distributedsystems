@@ -12,6 +12,7 @@ spec:
       labels:
         app.kubernetes.io/name: redis
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
@@ -21,33 +22,52 @@ spec:
       containers:
         - name: redis
           image: redis:7.4.3-alpine
-          args:
-            - redis-server
-            - --save
-            - ""
-            - --appendonly
-            - "no"
+          command:
+            - sh
+            - -ec
+            - |
+              if [ "$REDIS_USERNAME" != "store-api" ] ||
+                [ "${#REDIS_PASSWORD}" -ne 64 ]; then
+                echo "Invalid local Redis ACL credentials." >&2
+                exit 1
+              fi
+              case "$REDIS_PASSWORD" in
+                *[!a-f0-9]*)
+                  echo "Invalid local Redis ACL password format." >&2
+                  exit 1
+                  ;;
+              esac
+              umask 077
+              printf 'user default off\nuser %s on >%s ~store:products:cheapest* +hello +get +set +del +eval +ping +client|setinfo\n' \
+                "$REDIS_USERNAME" "$REDIS_PASSWORD" > /tmp/redis-users.acl
+              exec redis-server --save "" --appendonly no --aclfile /tmp/redis-users.acl
+          envFrom:
+            - secretRef:
+                name: redis-secrets
           ports:
             - name: redis
               containerPort: 6379
           startupProbe:
             exec:
               command:
-                - redis-cli
-                - ping
+                - sh
+                - -ec
+                - REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user "$REDIS_USERNAME" ping | grep -q '^PONG$'
             failureThreshold: 15
             periodSeconds: 2
           livenessProbe:
             exec:
               command:
-                - redis-cli
-                - ping
+                - sh
+                - -ec
+                - REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user "$REDIS_USERNAME" ping | grep -q '^PONG$'
             periodSeconds: 10
           readinessProbe:
             exec:
               command:
-                - redis-cli
-                - ping
+                - sh
+                - -ec
+                - REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user "$REDIS_USERNAME" ping | grep -q '^PONG$'
             periodSeconds: 5
           resources:
             requests:

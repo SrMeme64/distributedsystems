@@ -1,3 +1,0 @@
-kubeconfig_path = "~/.kube/distributed-k3s.yaml"
-git_repository  = "https://github.com/SrMeme64/distributedsystems.git"
-flux_path       = "clusters/dev"

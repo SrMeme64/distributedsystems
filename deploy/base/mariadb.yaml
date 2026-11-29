@@ -26,6 +26,7 @@ spec:
       labels:
         app.kubernetes.io/name: mariadb
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: mariadb
           image: mariadb:11.4.7

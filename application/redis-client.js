@@ -31,7 +31,13 @@ export const createRedisConnection = async () => {
   const sentinels = process.env.REDIS_SENTINELS?.trim();
 
   if (!sentinels) {
+    const username = process.env.REDIS_USERNAME?.trim();
+    const password = process.env.REDIS_PASSWORD;
+    if (Boolean(username) !== Boolean(password)) {
+      throw new Error("REDIS_USERNAME and REDIS_PASSWORD must be configured together");
+    }
     const client = createClient({
+      ...(username && password ? { username, password } : {}),
       socket: {
         host: process.env.REDIS_HOST || "redis",
         port: Number(process.env.REDIS_PORT || 6379),

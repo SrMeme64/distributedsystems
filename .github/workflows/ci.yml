@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
 
 permissions:
   contents: read
@@ -43,6 +45,24 @@ jobs:
       - name: Build web image
         run: docker build --tag store-web:ci --file web/Dockerfile web
 
+      - name: Scan API image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: store-catalog-api:ci
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan web image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: store-web:ci
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
         with:
@@ -53,7 +73,12 @@ jobs:
           ./deploy/overlays/local/create-secrets.sh
           kubectl kustomize deploy/base > /dev/null
           kubectl kustomize deploy/overlays/local > /dev/null
-          kubectl kustomize clusters/dev/flux-system/kube-vip > /dev/null
+          kubectl kustomize infra/k3s/kube-vip > /dev/null
+          for manifests in deploy/base deploy/overlays/local infra/k3s/kube-vip; do
+            kubectl kustomize "$manifests" |
+              docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
+                -strict -summary -kubernetes-version 1.37.2 -
+          done
           python3 -c 'from pathlib import Path; assert Path("database/catalog.sql").read_bytes().rstrip(b"\n") == Path("deploy/base/catalog.sql").read_bytes().rstrip(b"\n")'
 
       - name: Check shell scripts and patch formatting
@@ -62,11 +87,28 @@ jobs:
           bash -n deploy/scripts/backup-local.sh
           bash -n deploy/scripts/verify-backup-local.sh
           bash -n deploy/scripts/build-images.sh
+          bash -n deploy/scripts/deploy-ghcr.sh
+          bash -n deploy/scripts/test-deploy-ghcr.sh
+          bash deploy/scripts/test-deploy-ghcr.sh
           bash -n deploy/scripts/smoke.sh
           bash -n deploy/observability/start-local.sh
+          bash -n deploy/platform/wazuh/deploy-local.sh
+          bash -n deploy/platform/wazuh/test-fim.sh
           python3 -B -c 'import ast; from pathlib import Path; ast.parse(Path("deploy/scripts/benchmark.py").read_text())'
           python3 -m json.tool deploy/observability/grafana/api-overview.json > /dev/null
           git diff --check
+          docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
+            -strict -summary -kubernetes-version 1.37.2 - \
+            < deploy/platform/wazuh/agent.yaml
+          docker run --rm \
+            -v "$PWD/deploy/observability/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro" \
+            -v "$PWD/deploy/observability/api-slo.rules.yaml:/otel-lgtm/prometheus/api-slo.rules.yaml:ro" \
+            --entrypoint /otel-lgtm/prometheus/promtool \
+            grafana/otel-lgtm:0.41.0 check config /otel-lgtm/prometheus.yaml
+          docker run --rm \
+            -v "$PWD/deploy/observability/api-slo.rules.yaml:/tmp/api-slo.rules.yaml:ro" \
+            --entrypoint /otel-lgtm/prometheus/promtool \
+            grafana/otel-lgtm:0.41.0 check rules /tmp/api-slo.rules.yaml
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -79,7 +121,7 @@ jobs:
 
       - name: Validate Terraform configurations
         run: |
-          for root in infra/terraform/envs/dev infra/terraform/envs/dev-flux; do
+          for root in infra/terraform/envs/dev; do
             terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
             terraform -chdir="$root" validate
           done
@@ -89,7 +131,7 @@ jobs:
 
       - name: Lint Terraform configurations
         run: |
-          for root in infra/terraform/envs/dev infra/terraform/envs/dev-flux; do
+          for root in infra/terraform/envs/dev; do
             tflint --chdir="$root"
           done
 
@@ -98,3 +140,84 @@ jobs:
         with:
           directory: infra/terraform
           framework: terraform
+
+  publish:
+    if: github.event_name == 'push'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract API image metadata
+        id: api-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/srmeme64/distributedsystems/catalog-api
+          tags: |
+            type=sha,prefix=sha-,format=long
+            type=ref,event=tag
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and publish API image
+        id: api-build
+        uses: docker/build-push-action@v6
+        with:
+          context: application
+          file: application/Dockerfile
+          push: true
+          tags: ${{ steps.api-meta.outputs.tags }}
+          labels: ${{ steps.api-meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+
+      - name: Extract web image metadata
+        id: web-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/srmeme64/distributedsystems/web
+          tags: |
+            type=sha,prefix=sha-,format=long
+            type=ref,event=tag
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and publish web image
+        id: web-build
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          file: web/Dockerfile
+          push: true
+          tags: ${{ steps.web-meta.outputs.tags }}
+          labels: ${{ steps.web-meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign API image
+        env:
+          IMAGE: ghcr.io/srmeme64/distributedsystems/catalog-api
+          DIGEST: ${{ steps.api-build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Sign web image
+        env:
+          IMAGE: ghcr.io/srmeme64/distributedsystems/web
+          DIGEST: ${{ steps.web-build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"

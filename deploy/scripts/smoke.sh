@@ -239,12 +239,18 @@ queries = [
     for panel in dashboard["panels"]
     for target in panel.get("targets", [])
 ]
-assert any("http_server_request_duration_seconds_count" in query for query in queries), \
+assert any("api_http_server_requests_total" in query for query in queries), \
     "API request-rate panel is missing"
 assert any("histogram_quantile(0.95" in query for query in queries), \
     "API p95 latency panel is missing"
+assert any("api_http_server_duration_seconds_bucket" in query for query in queries), \
+    "API request-duration histogram is missing"
 assert any("catalog_cache_requests_total" in query for query in queries), \
     "catalog cache hit-rate panel is missing"
+assert any("rabbitmq_detailed_queue_messages_ready" in query for query in queries), \
+    "RabbitMQ review queue panel is missing"
+assert any("rabbitmq_detailed_queue_messages{" in query for query in queries), \
+    "RabbitMQ dead-letter queue panel is missing"
 PY
 
 tempo_trace_seen=false
@@ -371,7 +377,7 @@ PY
 http_metrics_seen=false
 for attempt in {1..30}; do
   if curl --silent --fail --max-time 5 --get \
-    --data-urlencode 'query=http_server_request_duration_seconds_count{service_name="store-catalog-api"}' \
+    --data-urlencode 'query=api_http_server_requests_total{service_name="store-catalog-api"}' \
     --output "$temporary_directory/prometheus-query.json" \
     "http://127.0.0.1:9090/api/v1/query" &&
     python3 - "$temporary_directory/prometheus-query.json" \

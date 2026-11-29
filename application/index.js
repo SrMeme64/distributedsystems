@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  recordApiHttpRequest,
   recordCatalogCacheRequest,
   shutdownTelemetry,
   withRedisSpan,
@@ -12,6 +13,7 @@ import mysql from "mysql2/promise";
 import { getCatalog } from "./catalog-cache.js";
 import { buildMongoUri } from "./mongo-config.js";
 import { createRedisConnection } from "./redis-client.js";
+import { classifyHttpRequest } from "./api-http-metrics.js";
 
 const required = (name) => {
   const value = process.env[name];
@@ -196,6 +198,25 @@ const start = async () => {
     redisConnection?.client.isReady ? withRedisTimeout(redisConnection.client) : null;
 
   const server = createServer((request, response) => {
+    const requestStartedAt = process.hrtime.bigint();
+    const routeGroup = classifyHttpRequest(request.url);
+    let requestMetricsRecorded = false;
+    const recordRequestMetrics = (statusCode) => {
+      if (requestMetricsRecorded) {
+        return;
+      }
+      requestMetricsRecorded = true;
+      const durationSeconds =
+        Number(process.hrtime.bigint() - requestStartedAt) / 1_000_000_000;
+      recordApiHttpRequest(statusCode, durationSeconds, routeGroup);
+    };
+    response.once("finish", () => recordRequestMetrics(response.statusCode));
+    response.once("close", () => {
+      if (!response.writableFinished) {
+        recordRequestMetrics(500);
+      }
+    });
+
     const trace = [
       request.headers["x-presentation-lb"] || "presentation-lb-unknown",
       request.headers["x-web-node"] || "web-node-unknown",

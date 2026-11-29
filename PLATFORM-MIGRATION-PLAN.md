@@ -12,32 +12,47 @@ sirve para desarrollo y pruebas, no para alta disponibilidad. Todos los
 servicios y datos dependen de este host. El stack Compose y sus volúmenes de
 datos se conservan por separado y se detienen (no se eliminan) mientras se
 ejecuta Minikube para evitar competir por memoria. El overlay local
-ejecuta la web y la API, MariaDB y MongoDB de un solo nodo, RabbitMQ, el worker
-de reseñas y Redis descartable, con PVC para las bases de datos y la cola. La
-suite smoke de extremo a extremo cubre lecturas frías y calientes del catálogo,
-además de escrituras de reseñas asíncronas e idempotentes. Las trazas y métricas
-de la API y del navegador pasan por un Collector local de OpenTelemetry hacia
-un stack LGTM de desarrollo con recursos limitados. Nginx propaga el contexto
-W3C, pero no genera spans propios con la imagen actual.
+ejecuta web/API, MariaDB y MongoDB de una réplica, RabbitMQ, worker y Redis
+descartable; las bases de datos y RabbitMQ usan PVC. Wazuh 4.14.11 (manager
+maestro/worker, indexer, dashboard y un agente) está desplegado en el mismo
+nodo. LGTM está activo con un límite de 2 GiB. El smoke completo comprueba la
+tienda, trazas, dashboard y métricas HTTP y de profundidad/DLQ de RabbitMQ.
+Nginx propaga contexto W3C, pero no produce spans propios con la imagen actual.
+
+La siguiente topología objetivo solicitada es un clúster K3s de tres nodos:
+server en el equipo Linux físico, agent en una VM Ubuntu de ese equipo y agent
+Ubuntu/WSL2 en la laptop Windows 11 de Adriana. Está documentada en
+[la guía de tres nodos](./infra/k3s/GUIA-CLUSTER-3-NODOS.md), pero aún no se
+ha desplegado: falta validar la conectividad entre clientes de la red pública,
+el acceso LAN de WSL2, UDP WireGuard cifrado y una dirección alcanzable para la
+VM. Es un server más dos agents, no un control plane HA. Las
+tres VMs Terraform con etcd integrado pertenecen a un diseño anterior en una
+red NAT aislada y no implementan esta topología.
 
 Esto no es una migración a producción: los datos de Compose no se migraron y
-Terraform aplicado, Flux, RabbitMQ/base de datos en alta disponibilidad y LGTM
-de producción siguen pendientes. Wazuh es técnicamente posible como demo local,
-pero todavía no se instaló: se aplaza hasta medir recursos y configurar de
-forma segura el acceso a logs del nodo. Consulta los límites y los componentes
-prescindibles del repositorio en [README.md](./README.md) y los comandos en
-[deploy/README.md](./deploy/README.md).
+la validación del nuevo clúster K3s de tres nodos, HA de RabbitMQ/bases de
+datos y LGTM de producción siguen pendientes. Terraform ya creó localmente
+tres VM de 2 GiB del diseño anterior, pero están apagadas; la única
+implementación en ejecución es el perfil Minikube de un nodo. La fase original
+5 (Flux/GitOps) es opcional según
+la indicación docente y se excluyó intencionalmente; no es un pendiente del
+proyecto. Tampoco
+se implementan sus dependencias opcionales de reconciliación, promoción
+automática o cifrado de Secrets en Git. Los despliegues locales se revisan y
+aplican manualmente. Consulta los límites en [README.md](./README.md), los
+comandos en [deploy/README.md](./deploy/README.md) y los procedimientos en
+[deploy/RUNBOOKS.md](./deploy/RUNBOOKS.md).
 
 ## Decisiones tecnológicas
 
 | Área | Elección | Motivo |
 |---|---|---|
-| Clúster | **K3s** (3 nodos; Minikube solo para smoke tests de un desarrollador) | Ligero, multinodo y con semántica real de alta disponibilidad (etcd integrado). |
+| Clúster | **K3s** (objetivo: 1 server + 2 agents; Minikube de un nodo para la implementación funcional actual) | Ligero y multinodo. Esta topología no tiene control plane HA; etcd HA requiere tres nodos server. |
 | IaC | **Terraform** (compatible con OpenTofu) | Proveedores consolidados para hosts K3s, Helm, Kubernetes y recursos cloud/VM. |
-| GitOps | **FluxCD** | Reconcilia de forma pull el estado del clúster desde Git. |
-| CI/CD | **GitHub Actions** | El repositorio ya está en GitHub; no requiere otro servidor. |
+| Despliegue | **kubectl + Kustomize** | Se revisa y aplica explícitamente desde el equipo operador; GitOps es opcional y se omite. |
+| CI/CD | **GitHub Actions + GHCR** | Pruebas, escaneo, publicación, SBOM y firma de imágenes; no tiene acceso al clúster local. |
 | Colas | **RabbitMQ** (Cluster Operator) | Colas durables, reintentos y mensajes de descarte; NATS JetStream es la alternativa. |
-| Observabilidad | **OpenTelemetry + Grafana LGTM** (Loki, Grafana, Tempo y Mimir) | Unifica logs, métricas y trazas; Nagios se conserva para comprobaciones externas de caja negra. |
+| Observabilidad | **OpenTelemetry + Grafana LGTM** (Loki, Grafana, Tempo y Prometheus local; Mimir es objetivo de producción) | Unifica logs, métricas y trazas; Nagios se conserva para comprobaciones externas cuando haya un entorno externo. |
 | Seguridad | **Wazuh** y controles nativos de Kubernetes | IDS de host/contenedor, FIM, detección de vulnerabilidades y cumplimiento. |
 
 ## Arquitectura objetivo
@@ -46,12 +61,10 @@ prescindibles del repositorio en [README.md](./README.md) y los comandos en
 flowchart LR
     gh[Repositorio GitHub] -->|push / PR| gha[GitHub Actions<br/>compilar, probar, escanear y publicar imagen]
     gha --> reg[(Registro de contenedores)]
-    gha -->|actualiza etiqueta de imagen en Git| gitops[Manifiestos GitOps]
-    tf[Terraform] -->|aprovisiona nodos, K3s e inicio de Flux| k3s
-    flux[FluxCD] -->|reconcilia| k3s
-    gitops --> flux
+    operador[Operador local] -->|revisa y aplica Kustomize| k3s
+    tf[Terraform local] -->|aprovisiona nodos K3s| k3s
 
-    subgraph k3s["Clúster K3s (3+ nodos)"]
+    subgraph k3s["Clúster K3s (1 server + 2 agents)"]
         ing[Ingress + TLS] --> web[Deployment Nginx]
         ing --> api[Deployment API]
         api --> redis[(Redis HA)]
@@ -91,36 +104,46 @@ flowchart LR
 - [x] Mantener las direcciones de dependencias de la API en variables de
   entorno; el overlay de Kubernetes local proporciona sus valores en la
   configuración de las cargas.
-- [ ] Elegir registro de imágenes (GHCR) y esquema de etiquetas
-  (`sha-<commit>` + semver).
+- [x] Elegir GHCR y etiquetas inmutables `sha-<commit>` más etiquetas semver
+  al publicar tags `v*`.
 
 ### Fase 1 – IaC con Terraform
 
 - [x] Crear y validar `infra/terraform/` con los módulos `network`,
-  `k3s-nodes`, `flux-bootstrap` y `storage`.
-- [ ] Aprovisionar tres nodos servidor y verificar K3s con etcd integrado en
-  HA y kube-vip para el endpoint del API.
-- [x] Mantener estados locales separados para `dev` y `dev-flux` en este equipo;
-  excluirlos de Git y protegerlos con permisos de usuario.
+  `k3s-nodes` y `storage`.
+- [x] Aprovisionar tres VM locales de 2 GiB con libvirt para el diseño
+  anterior de tres servidores etcd; están creadas y apagadas. No son los tres
+  nodos de la nueva topología objetivo.
+- [ ] Desplegar y validar la topología solicitada de un server físico y dos
+  agents (VM Ubuntu local y Ubuntu/WSL2 en Windows 11). Requiere superar las
+  pruebas de conectividad segura de la red pública y dar a la VM una IP
+  alcanzable; la guía explica los límites y los pasos. Esta topología no
+  proporciona HA del control plane.
+- [x] Mantener el estado local de `dev` excluido de Git y protegido con
+  permisos de usuario.
 - [ ] Elegir un backend remoto con cifrado, versionado y bloqueo antes de
   compartir el estado o definir producción.
-- [ ] Iniciar FluxCD mediante el proveedor Terraform de Flux en el clúster
-  creado.
-- [ ] Ejecutar y hacer pasar `terraform fmt`, `validate`, `tflint` y Checkov
-  en CI.
+- [x] Ejecutar `terraform fmt`, `validate`, TFLint y Checkov en CI para la raíz
+  de desarrollo.
 - [x] Alternativa local funcional: perfil Minikube de un nodo para desplegar y
   probar toda la aplicación en este equipo; no proporciona HA.
 
 > **Decisiones tomadas:** para desarrollo se eligió KVM/libvirt local,
 > Terraform CLI ejecutado en este equipo y estado local independiente para
-> `dev`/`dev-flux`. La configuración está en
-> [infra/terraform](./infra/terraform). Aún faltan libvirt en el host, acceso
-> del usuario a `/dev/kvm` y la revisión de un plan real. Producción no está
-> definida. No se debe ejecutar `apply` ni marcar la fase completa hasta
-> resolver esos requisitos y validar el plan.
-> El bootstrap inicial de K3s usa `192.168.250.11`; Flux instala kube-vip
-> después y habilita la VIP `192.168.250.10`. La implementación local está
-> preparada, pero todavía no se ha aplicado ni verificado sobre VMs.
+> `dev` para un diseño anterior de tres servers etcd. La topología objetivo
+> actual de un server y dos agents no se ha desplegado; su procedimiento y
+> precondiciones de red están en
+> [la guía K3s de tres nodos](./infra/k3s/GUIA-CLUSTER-3-NODOS.md). La
+> configuración Terraform existente está en
+> [infra/terraform](./infra/terraform). El estado local registra tres VM de
+> 2 GiB, actualmente apagadas; KVM/libvirt están disponibles. No se verificó
+> K3s, etcd ni kube-vip en ellas. No arrancarlas junto con Minikube, cuyo
+> contenedor tiene un límite de 6 GiB. Producción no está definida.
+> El bootstrap inicial de K3s usa `192.168.250.11`; después se aplica
+> manualmente el DaemonSet kube-vip desde
+> [infra/k3s/kube-vip](./infra/k3s/kube-vip) para habilitar la VIP
+> `192.168.250.10`. K3s y kube-vip aún no se han iniciado ni verificado sobre
+> esas VM.
 
 ### Fase 2 – Cargas de Kubernetes
 
@@ -129,70 +152,74 @@ flowchart LR
 - [x] Añadir un worker local para reseñas y RabbitMQ; faltan los overlays de
   producción e Ingress.
 - [ ] Sustituir HAProxy + Keepalived por Service/Ingress (K3s incluye Traefik)
-  y MetalLB para una VIP en bare metal.
+  y MetalLB para una VIP en bare metal. En este Minikube de un nodo se usan
+  Services y port-forward local; no hay una VIP productiva ni tráfico externo
+  que migrar.
 - [x] Definir recursos locales, sondas API/web, PodDisruptionBudgets y
   restricciones de distribución por topología.
-- [ ] Añadir HPA y políticas de PodDisruptionBudget/topología para producción.
+- [ ] Añadir HPA para producción. No se instaló Metrics Server y una sola
+  máquina sin capacidad de escalar nodos no permite demostrar elasticidad.
 - [ ] Desplegar la capa de datos mediante operadores: MariaDB Operator
   (Galera) con MaxScale/ProxySQL, MongoDB Community Operator (replica set),
-  Redis Sentinel/operator y RabbitMQ Cluster Operator.
+  Redis Sentinel/operator y RabbitMQ Cluster Operator. En el overlay local se
+  usan cargas simples de una réplica; los operadores no convertirían este nodo
+  en un servicio tolerante a fallas y añadirían carga al host.
 - [ ] Añadir NetworkPolicies (denegación por defecto y reglas explícitas por
-  capa).
+  capa). El Minikube local usa kindnet; no se aplican reglas hasta verificar
+  que el CNI elegido las haga cumplir. El CNI no se cambiará en el clúster con
+  PVC en uso solo para marcar esta casilla: un reemplazo exige plan de
+  migración y puede requerir recrear el clúster.
 
 ### Fase 3 – Colas
 
 - [ ] Desplegar RabbitMQ productivo (3 réplicas, quorum queues y volúmenes
-  persistentes) con el Cluster Operator.
+  persistentes) con el Cluster Operator. En el nodo local hay una réplica
+  persistente, sin tolerancia a la pérdida del nodo.
 - [x] Añadir el publisher local y el worker de reseñas en
   [index.js](./application/index.js) y [worker.js](./application/worker.js);
-  el worker y overlay de producción siguen pendientes.
+  el overlay de producción sigue pendiente.
 - [x] Versionar exchanges, colas de reintentos y descarte, y el esquema de
   mensajes locales en [review-queues.js](./application/review-queues.js) y
   [review-message.js](./application/review-message.js).
-- [ ] Añadir alertas de profundidad de cola, retraso de consumo y DLQ.
-- [ ] Escalar workers según profundidad de cola (KEDA, opcional).
+- [x] Exportar métricas locales de profundidad/DLQ y alertar sobre DLQ no vacía
+  o backlog sostenido con el plugin Prometheus integrado de RabbitMQ.
+- [ ] Definir y alertar el retraso de consumo según un objetivo de servicio;
+  falta fijar cuánto tiempo puede esperar una reseña según el requisito del
+  producto.
 
 ### Fase 4 – CI/CD con GitHub Actions
 
 - [x] Añadir un workflow para PR y push con pruebas API, auditoría de
   dependencias API/web, construcción de imágenes y renderizado de Kustomize.
-- [ ] Añadir lint, escaneo de imágenes con Trivy, `terraform validate` y
-  `kubeconform`.
-- [ ] En `main`, `release.yml` debe construir y publicar imágenes en GHCR,
-  firmar con cosign, generar SBOM y actualizar la etiqueta en la ruta GitOps
-  (o permitir que la automatización de imágenes de Flux lo haga).
-- [ ] Usar OIDC para cloud/registro y evitar credenciales de larga duración en
-  los secretos del repositorio cuando sea posible.
-- [ ] Comentar `terraform plan` en PR; ejecutar `apply` solo desde `main`
-  protegido y con aprobación manual.
-- [ ] Jenkins queda fuera de alcance salvo que se requiera un servidor
-  autogestionado.
+- [x] Escanear las imágenes de API/web con Trivy y validar manifiestos con
+  kubeconform, además de `terraform validate`, TFLint y Checkov.
+- [x] Configurar el workflow para que, tras el CI exitoso en `main` o tags
+  `v*`, publique en GHCR con etiquetas SHA/semver, SBOM y procedencia BuildKit,
+  y firme digests con cosign keyless usando OIDC de GitHub Actions. El primer
+  release aún depende de ejecutar el workflow en GitHub.
+- [x] Mantener el despliegue manual y revisado con `kubectl`; Actions no tiene
+  acceso al clúster local ni aplica Terraform.
+- [ ] Configurar protección de rama y permisos/visibilidad de paquetes en
+  GitHub; depende de la configuración del repositorio.
 
-### Fase 5 – GitOps con FluxCD
-
-Casos de uso por implementar:
-
-- [ ] **Inicio del clúster:** `clusters/<env>/` contiene los objetos Flux
-  `GitRepository` y `Kustomization`; Terraform solo inicia Flux.
-- [ ] **Promoción entre entornos:** `dev` sigue `main`; `prod` sigue etiquetas
-  o una rama `release`, con la aprobación de PR como control de promoción.
-- [ ] **Automatización de imágenes:** `ImageRepository`, `ImagePolicy` e
-  `ImageUpdateAutomation` actualizan las etiquetas en Git.
-- [ ] **Orden de dependencias:** cadena `dependsOn`: operadores → capa de
-  datos → colas → aplicaciones → configuración de observabilidad.
-- [ ] **Corrección de drift y reversión:** los cambios manuales con `kubectl`
-  se revierten; la reversión se hace con `git revert`.
-- [ ] **Secretos:** SOPS (age) o External Secrets con descifrado de Flux.
-- [ ] **Notificaciones:** Flux `Provider`/`Alert` para Slack o estado de
-  commit en GitHub.
-
-### Fase 6 – Observabilidad (OpenTelemetry + LGTM)
+### Fase 5 – Observabilidad (OpenTelemetry + LGTM)
 
 - [x] Ejecutar un backend de desarrollo local `grafana/otel-lgtm` con
   recursos limitados y volumen Docker persistente.
 - [x] Aprovisionar un dashboard local de API para tasa de solicitudes,
   latencia p95 y tasa de aciertos de caché del catálogo.
-- [ ] Desplegar LGTM de producción con Helm y Flux: Loki, Tempo, Mimir, Grafana
+- [x] Añadir SLI locales de disponibilidad y latencia con etiquetas de baja
+  cardinalidad; excluir las sondas de salud.
+- [x] Scraping de las métricas detalladas de colas RabbitMQ mediante el
+  Prometheus receiver de OpenTelemetry; dashboard local de backlog y DLQ.
+- [x] Añadir alertas locales para DLQ no vacía y backlog sostenido. El umbral
+  es ilustrativo y no sustituye un objetivo de consumo acordado.
+- [x] Definir objetivos locales de demostración (99% de disponibilidad en
+  siete días y p95 <= 500 ms) y reglas Prometheus para disponibilidad,
+  latencia y consumo rápido del presupuesto de error.
+- [x] Exponer las reglas en la página local de alertas de Prometheus. La
+  evaluación es local; no hay Alertmanager ni notificaciones externas.
+- [ ] Desplegar LGTM de producción con Helm: Loki, Tempo, Mimir, Grafana
   y Alloy o el Collector OTel como gateway.
 - [x] Instrumentar spans/métricas HTTP de la API y exportarlos por OTLP a
   través del Collector local hacia Tempo y Prometheus.
@@ -216,31 +243,40 @@ Casos de uso por implementar:
 - [ ] Completar dashboards RED por servicio, tasa de aciertos de caché, salud
   del clúster Galera, profundidad RabbitMQ y saturación de nodos/Pods. Añadir
   alertas con Grafana/Alertmanager.
-- [ ] Definir SLO (p. ej., latencia p95 y disponibilidad) y alertas de
-  consumo de presupuesto de error.
+- [x] Definir SLO de demostración y alertas locales de consumo de presupuesto
+  de error; falta validar objetivos con una carga representativa antes de
+  considerarlos objetivos de servicio.
 - [ ] Mantener Nagios como monitor externo de caja negra (HTTP, vencimiento de
   TLS y conectividad de la API Kubernetes), fuera del clúster, migrando las
   comprobaciones de [architecture.cfg](./nagios/architecture.cfg). Evitar
   duplicar alertas de métricas internas.
 
-### Fase 7 – Seguridad
+### Fase 6 – Seguridad
 
-- [ ] Desplegar Wazuh (manager, indexer y dashboard) con Helm/manifiestos en
-  un namespace dedicado; desplegar los agentes Wazuh como DaemonSet en cada
-  nodo. Es viable como demo de un nodo, pero aún no se instaló: se pospone
-  hasta medir RAM/CPU/disco junto a Minikube y LGTM. La demo no demostraría HA
-  ni cobertura de otros equipos; el acceso a logs de host/K3s necesita una
-  configuración adicional y debe revisarse antes de montar rutas sensibles.
-- [ ] Habilitar FIM, detección de vulnerabilidades, rootcheck, ingesta de
-  auditoría de Kubernetes/contenedores y envío de logs de auditoría K3s a
-  Wazuh. No está hecho porque Wazuh no está desplegado y el agente dentro de un
-  nodo Minikube Docker no observa por sí solo todos los logs del host Linux.
+- [x] Desplegar Wazuh 4.14.11 en `wazuh`: indexer de una réplica, manager
+  maestro/worker, dashboard y un agente DaemonSet en el nodo Minikube. Las
+  imágenes y manifiestos provienen de la versión upstream fijada por el script
+  local; no es alta disponibilidad.
+- [x] Habilitar y comprobar conexión del agente, FIM sobre una carpeta
+  efímera de prueba, SCA, rootcheck e inventario del contenedor agente. No
+  equivale a monitorear el host Linux ni a un CIS benchmark del nodo.
+- [ ] Recoger auditoría Kubernetes, logs de contenedores y logs del host. No
+  se montan `/var/log`, `/var/lib` ni el socket del runtime; el nodo Docker de
+  Minikube no da visibilidad del host automáticamente.
 - [ ] Integrar alertas Wazuh con Grafana/Slack; ajustar reglas y respuestas
   activas con cautela.
 - [x] Aplicar controles base: namespace con Pod Security Admission `baseline`,
   auditoría/advertencia `restricted`, y contenedores web/API/worker/Collector
   no-root y con filesystem de solo lectura donde corresponde. Los recursos de
   datos aún emiten advertencias `restricted`.
+- [x] Deshabilitar el montaje automático del token de ServiceAccount en las
+  cargas locales que no consultan la API de Kubernetes. No se asignan permisos
+  Kubernetes a la aplicación; kube-vip conserva su RBAC dedicado para el
+  clúster K3s separado.
+- [x] Reducir superficie de las imágenes: quitar npm de la imagen API de
+  runtime y actualizar los paquetes de seguridad de Alpine/Nginx, retirando
+  módulos dinámicos Nginx no utilizados. Las imágenes construidas localmente
+  pasaron Trivy sin hallazgos HIGH/CRITICAL.
 - [ ] Aplicar Pod Security Admission `restricted` de forma obligatoria a todo
   el namespace, completar RBAC mínimo y ejecutar el CIS benchmark con
   kube-bench. No se fuerza `restricted` con los manifiestos actuales: MariaDB
@@ -248,58 +284,79 @@ Casos de uso por implementar:
   local con un init container que usa `CHOWN`. Antes hay que adaptar y volver a
   probar cada Pod, no ignorar las advertencias.
 - [ ] Añadir NetworkPolicies por capa y verificar su efecto con el CNI elegido.
-  No se consideran protección efectiva hasta probar que el CNI de Minikube/K3s
-  las aplica.
-- [ ] TLS en Ingress con cert-manager; mTLS entre servicios (malla opcional).
-- [ ] Usuarios de mínimo privilegio para MongoDB/Redis/MariaDB; secretos en
-  SOPS/External Secrets (atiende el punto 6 de ToDo). Los Secrets actuales
-  son archivos locales ignorados y privados, adecuados para desarrollo en este
-  host pero no cifrados en Git ni gestionados por Flux.
-- [ ] Autenticación de API y limitación de tasa en Ingress.
-- [ ] Cadena de suministro: Trivy en CI y verificación de firmas cosign con
-  política Kyverno; Dependabot.
+  El CNI observado en Minikube es kindnet y no hay políticas instaladas; no se
+  presentarán como protección efectiva sin verificar enforcement.
+- [ ] TLS en Ingress con cert-manager. mTLS y malla de servicios son
+  opcionales y se excluyen del alcance.
+- [x] Mantener el usuario de MongoDB con rol `readWrite` solo en la base de
+  reseñas, y proteger Redis con ACL: usuario local sin acceso por defecto y
+  permisos de comando/clave limitados a la caché del catálogo.
+- [ ] Reducir los privilegios de MariaDB a lectura para el API. El usuario
+  actual solo tiene alcance sobre la base del catálogo, pero recibe permisos
+  amplios allí y también lo usa `init-db.js` para crear el esquema. Separar
+  primero la identidad de bootstrap de la identidad runtime; no revocar
+  permisos del volumen existente a ciegas.
+- [ ] Autenticación de API y limitación de tasa en Ingress. El overlay local no
+  tiene Ingress ni un limitador global; no se presenta un límite por réplica
+  como protección distribuida.
+- [x] Cadena de suministro: escaneo Trivy en CI, publicación de SBOM y firma
+  de imágenes cosign keyless; Dependabot para npm y GitHub Actions.
+- [ ] Verificación de firmas en admisión con política Kyverno. La firma por sí
+  sola no bloquea imágenes no verificadas.
 
-> **Límite de alcance:** la fase 7 no es imposible en local. Wazuh puede
-> desplegarse como laboratorio opcional de un nodo, pero manager/indexer/
-> dashboard compiten por recursos con la tienda y LGTM y no validarían HA ni
-> monitorización de varios equipos. Primero debe medirse el consumo disponible;
-> es razonable apagar LGTM durante esa demo o ejecutarla en otro entorno local
-> aislado. No se debe conceder acceso privilegiado al host o a logs de auditoría
-> hasta definir los montajes y permisos mínimos.
+> **Límite de alcance:** se completó el laboratorio local de Wazuh, no una
+> instalación HA. Los servicios Wazuh (manager, worker, indexer y dashboard)
+> son `ClusterIP`; el acceso al dashboard es mediante port-forward de loopback.
+> El agente no monta rutas del host; FIM solo se comprobó en una carpeta
+> efímera de su contenedor. SCA, rootcheck e inventario describen ese
+> contenedor, no el host Linux. El smoke completo también pasó con LGTM activo
+> y limitado a 2 GiB. Se observaron aproximadamente 4 GiB para Minikube
+> (límite 6 GiB); son mediciones puntuales. Los managers solicitan 768 MiB y
+> tienen límite de 1 GiB cada uno porque el límite upstream de 512 MiB causó
+> reinicios OOM. Detener LGTM cuando no se use para liberar memoria. No
+> conceder acceso privilegiado ni montar logs del host sin revisar rutas y
+> permisos.
 
-### Fase 8 – Migración y validación
+### Fase 7 – Migración y validación
 
-- [ ] Ejecutar Compose y K3s en paralelo; migrar tráfico gradualmente mediante
-  ponderación DNS.
-- [ ] Portar los escenarios de [resilience-lab](./resilience-lab/README.md) a
-  Kubernetes (terminación de Pods/nodos con Chaos Mesh o Litmus) y verificar
-  los SLO.
+- [ ] Migrar datos/usuarios y tráfico de Compose gradualmente mediante DNS.
+  No se copian los volúmenes existentes sin ventana de corte, respaldo y plan
+  de reversión acordados; no hay DNS ni destino productivo en este laboratorio.
+- [x] Probar recuperación tras terminar un Pod API sin estado y volver a
+  ejecutar el smoke completo con
+  [test-api-pod-recovery.sh](./deploy/scripts/test-api-pod-recovery.sh).
+- [ ] Validar SLO sostenidos y failover de nodo/infraestructura. El test de un
+  Pod no demuestra pérdida del nodo ni resultados de siete días.
 - [x] Probar respaldo y restauración aislada de MariaDB, MongoDB y definiciones
   RabbitMQ; no se respaldan los mensajes RabbitMQ.
 - [x] Añadir scripts locales de respaldo y verificación de restauración
   aislada; los mensajes RabbitMQ siguen pendientes.
-- [ ] Escribir runbooks de despliegue, reversión, pérdida de nodo, acumulación
-  de cola e incidentes de seguridad.
-- [ ] Retirar HAProxy/Keepalived de la ruta productiva.
+- [x] Escribir runbooks de despliegue, reversión, pérdida de nodo, acumulación
+  de cola e incidentes de seguridad en [deploy/RUNBOOKS.md](./deploy/RUNBOOKS.md).
+- [ ] Retirar HAProxy/Keepalived de la ruta productiva. Se conservan para el
+  stack Compose y sus pruebas; el overlay local usa Services de Kubernetes,
+  pero no sustituye una migración productiva.
 
-## Estructura propuesta del repositorio
+## Estructura relevante del repositorio actual
 
 ```text
 infra/terraform/{modules,envs/dev,envs/prod}
-clusters/{dev,prod}/            # puntos de entrada de Flux
-deploy/{base,overlays/dev,overlays/prod}
-deploy/platform/{operators,rabbitmq,observability,wazuh,cert-manager}
-worker/                          # consumidor de colas
-.github/workflows/{ci.yml,release.yml,terraform.yml}
+infra/k3s/kube-vip/              # bootstrap manual, para el K3s separado
+deploy/base/
+deploy/overlays/local/
+deploy/platform/wazuh/
+deploy/observability/
+application/worker.js            # consumidor local de reseñas
+.github/workflows/ci.yml         # validación y publicación condicional GHCR
 ```
 
 ## Orden sugerido
 
-1. Fases 0 y 1 (imágenes, Terraform y K3s).
-2. Inicio de Flux (fase 5) para gestionar el resto mediante Git.
-3. Fase 2 (aplicaciones sin estado y luego operadores de datos).
-4. Fase 4 (CI/CD) en paralelo con la fase 2.
-5. Fase 6 (OTel + LGTM) antes de incorporar colas, para que estas sean
-   observables desde el principio.
-6. Fase 3 (RabbitMQ + worker).
-7. Fase 7 (Wazuh y endurecimiento), seguida de la fase 8 de migración.
+1. Fases 0 y 1 (imágenes y Terraform/K3s; no aplicar sin validar recursos,
+   red, permisos y plan).
+2. Fases 2 y 3 (cargas locales y colas; los operadores/HA quedan para un
+   clúster productivo).
+3. Fase 4 (CI/CD en GitHub; el despliegue local sigue siendo manual).
+4. Fase 5 (OTel + LGTM local).
+5. Fases 6 y 7 (controles compatibles con un nodo y validación; pérdida del
+   nodo y failover multinodo no son demostrables aquí).

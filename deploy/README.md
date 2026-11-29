@@ -25,10 +25,17 @@ reintenta fallas transitorias y envía a la DLQ los mensajes inválidos o que
 agoten sus reintentos. Los PersistentVolumeClaims conservan los datos de las
 bases y de la cola entre reinicios; Redis es descartable intencionalmente.
 Grafana, Loki, Tempo y Prometheus se ejecutan como un stack LGTM de desarrollo
-con recursos limitados fuera de Minikube.
-RabbitMQ local no es una configuración HA de producción. Los operadores de
-bases de datos, Flux, Terraform y Wazuh siguen pendientes para fases
-posteriores.
+con recursos limitados fuera de Minikube. RabbitMQ local no es una
+configuración HA de producción. Los operadores de bases de datos y la
+validación del clúster K3s siguen pendientes; Terraform creó tres VMs de 2 GiB,
+pero están apagadas y no se verificó K3s/etcd/kube-vip en ellas. Se deshabilitó
+su autoinicio para evitar competir con Minikube, cuyo límite es 6 GiB. Wazuh
+4.14.11 sí está instalado como laboratorio de un nodo y se gestiona
+con el script de abajo. La fase original 5
+(Flux/GitOps) es opcional por indicación del docente y se omitió; CI publica
+imágenes, pero el operador revisa y aplica los manifiestos. La omisión también
+excluye reconciliación automática, promoción entre entornos y cifrado/gestión
+automática de Secrets desde Git.
 
 El perfil anterior `distributed-local` de tres nodos se dejó detenido y sus
 volúmenes no se eliminaron. La guía usa `distributed-local-one-node`; ambos
@@ -68,12 +75,32 @@ obligatoria MariaDB; `/api/health` informa el estado de todas las dependencias
 de la API. Ejecuta las comprobaciones funcionales repetibles desde otra
 terminal con `./deploy/scripts/smoke.sh`.
 
+Para validar la recuperación local de una réplica API, ejecuta
+`./deploy/scripts/test-api-pod-recovery.sh`. El script elimina un solo Pod
+sin estado, espera su reemplazo y corre el smoke completo. Requiere el contexto
+de Minikube local, un nodo listo y al menos dos réplicas API listas; no prueba
+pérdida del nodo ni un SLO sostenido.
+
 Para medir la ruta de catálogo desde otra terminal, ejecuta
 `python3 deploy/scripts/benchmark.py --url http://127.0.0.1:8080`. El script
 invalida la caché para tomar 10 muestras frías y luego mide 100 solicitudes
 con caché caliente y concurrencia 5. Consulta los
 [resultados locales](./RESULTADOS-RENDIMIENTO-LOCAL.md); son mediciones de
 desarrollo a través de `kubectl port-forward`, no un SLO de producción.
+
+## Credenciales y permisos locales
+
+`./deploy/overlays/local/create-secrets.sh` genera Secrets locales con permisos
+`0600`; el usuario y la contraseña ACL de Redis quedan en
+`deploy/overlays/local/secrets/redis.secret`, ignorado por Git. Redis desactiva
+el usuario `default`; el API se autentica con el usuario `store-api`, limitado
+a comandos de caché y al prefijo `store:products:cheapest*`. MongoDB usa un rol
+`readWrite` limitado a su base de reseñas. MariaDB limita la cuenta de
+aplicación a la base del catálogo, pero mantiene permisos amplios dentro de
+ella porque comparte identidad con `init-db.js`; separar bootstrap y runtime
+es una mejora pendiente. Verifica los límites de Redis con
+`./deploy/scripts/test-redis-acl.sh`; el control confirma que el acceso anónimo
+y las claves fuera del prefijo son rechazados.
 
 ## Respaldo local
 
@@ -118,6 +145,71 @@ cardinalidad para resultados de caché. Los spans de Redis registran solo el
 nombre del comando y el sistema: no incluyen claves ni valores. Las sentencias
 SQL se enmascaran en los spans y se desactiva el reporte detallado de consultas
 MongoDB.
+
+La API registra además el conteo y la duración de cada solicitud con grupos de
+ruta acotados, sin etiquetas con URLs, identificadores ni parámetros. Los
+endpoints de salud se excluyen de los indicadores de nivel de servicio (SLI).
+RabbitMQ expone métricas de profundidad de colas al Collector local; Grafana y
+Prometheus muestran backlog y DLQ, con reglas para DLQ no vacía y backlog
+sostenido. El retraso máximo de consumo aún requiere un objetivo de servicio
+acordado.
+Para esta demostración local se fijaron objetivos, no resultados garantizados:
+disponibilidad de al menos 99% en una ventana móvil de siete días (las
+respuestas 5xx cuentan como error) y p95 menor o igual a 500 ms en cinco
+minutos. Las reglas Prometheus de presupuesto de error, disponibilidad y
+latencia se cargan desde `deploy/observability/api-slo.rules.yaml`; consulta
+su estado en `http://127.0.0.1:9090/alerts`. No hay Alertmanager ni envío de
+notificaciones configurado. El dashboard muestra disponibilidad medida; no
+debe interpretarse como una medición hasta que haya tráfico suficiente y datos
+acumulados.
+
+## Laboratorio local de Wazuh
+
+Wazuh se ejecuta en el mismo Minikube como una demostración de un nodo; no
+inicia ningún servicio remoto ni reemplaza el stack de tienda. Mantén detenido
+el stack Compose antiguo. LGTM puede iniciarse para validar la telemetría; su
+contenedor tiene un límite de 2 GiB. El script usa la versión upstream fijada
+`4.14.11`, genera contraseñas aleatorias locales, configura cada manager con
+solicitud de 768 MiB y límite de 1 GiB, convierte los servicios externos en
+`ClusterIP` y no borra los PVC existentes:
+
+```bash
+./deploy/platform/wazuh/deploy-local.sh
+kubectl -n wazuh port-forward --address 127.0.0.1 service/dashboard 8443:443
+```
+
+Abre `https://127.0.0.1:8443` y acepta la advertencia del certificado
+autofirmado local. El usuario es `admin`; la contraseña se guarda en
+`deploy/overlays/local/secrets/wazuh.env` con permisos `0600`. No la subas a
+Git ni compartas el archivo. Los servicios de manager, worker, API, indexer y
+dashboard no tienen `LoadBalancer` ni puertos publicados; el port-forward solo
+escucha en loopback.
+
+El agente corre como root dentro del contenedor por el inicializador oficial,
+pero no es `privileged`, no monta rutas del host y no recibe un token de
+ServiceAccount. FIM vigila únicamente `/var/ossec/demo`, un `emptyDir` para
+probar detecciones; SCA, rootcheck e inventario inspeccionan el contenedor
+agente. No hay auditoría de Kubernetes ni recolección de logs del host o de
+otros contenedores. Verifica la inscripción y FIM con:
+
+```bash
+./deploy/platform/wazuh/test-fim.sh
+kubectl -n wazuh exec wazuh-manager-master-0 -- /var/ossec/bin/agent_control -lc
+```
+
+El host debe poder descargar imágenes de Wazuh desde el registro público. El
+script es reanudable: si el indexer StatefulSet ya existe, conserva secretos,
+certificados y PVC y espera las cargas existentes en vez de reinstalarlas. Para
+detener todo el clúster sin borrar datos: `minikube stop`. No elimines PVC o el
+perfil Minikube para apagar el laboratorio.
+
+Para detener solo LGTM cuando no necesites las gráficas y trazas, conserva su
+volumen de datos con:
+
+```bash
+docker compose --env-file deploy/overlays/local/secrets/lgtm.env \
+  -f deploy/observability/compose.yaml stop
+```
 
 El navegador instrumenta las solicitudes `fetch` y exporta sus spans por la
 ruta de mismo origen de Nginx `/otlp/v1/traces`. Nginx reenvía `traceparent` y
@@ -191,8 +283,21 @@ Los archivos fuente de Secrets generados bajo
 versiones. Los PVC también contienen datos de desarrollo; no elimines el
 perfil Minikube ni los PVC sin tener un respaldo.
 
+**Nota:** la raíz Terraform `infra/terraform/envs/dev` es un diseño anterior
+de tres servidores K3s en red NAT. No implementa la topología de equipo
+solicitada y la laptop en la red pública no puede alcanzar esa red. Para
+la propuesta de un server físico y dos agents, consulta la
+[guía K3s de tres nodos](../infra/k3s/GUIA-CLUSTER-3-NODOS.md); aún falta
+validar la conectividad.
+
 La infraestructura K3s con KVM/libvirt se prepara por separado con Terraform
 CLI local. Consulta [infra/terraform](../infra/terraform) antes de instalar o
 aprovisionar el hipervisor. Las VMs usan 6 GiB de RAM en conjunto; detén
 Minikube manualmente antes de aplicarlas si necesitas liberar memoria. El
 estado Terraform y los datos del clúster no comparten volúmenes con Minikube.
+
+Para el diseño anterior de K3s, aplica kube-vip manualmente desde
+`infra/k3s/kube-vip` tras verificar las interfaces de red, la VIP reservada y
+el kubeconfig del nodo inicial. No hay reconciliación automática. Para el
+procedimiento de release y recuperación, consulta
+[los runbooks](./RUNBOOKS.md).

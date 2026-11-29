@@ -8,15 +8,20 @@ ejecutor alojado en la nube no tiene acceso directo a `/dev/kvm`.
 ## Alcance implementado
 
 - `envs/dev`: red NAT aislada, volumen base Ubuntu y tres servidores K3s con
-  etcd integrado. K3s firma el certificado para la VIP; Flux instala kube-vip
-  como DaemonSet después del primer inicio.
-- `envs/dev-flux`: inicio de Flux desde un kubeconfig existente. Se ejecuta
-  después de crear el clúster.
+  etcd integrado. K3s firma el certificado para la VIP; kube-vip se aplica
+  manualmente después del primer inicio.
 - `envs/prod`: sin configuración aplicable hasta que se elijan un destino y
   almacenamiento productivos.
 
-Las raíces `dev` y `dev-flux` usan estado local independiente, adecuado para
-este equipo de desarrollo. Terraform guarda cada estado en su directorio raíz;
+> **Importante:** `envs/dev` es el diseño anterior de tres servidores K3s con
+> etcd en una red NAT privada. No corresponde a la topología acordada de un
+> server físico y dos agents, y la laptop en la red pública no puede
+> alcanzar esa red. No ejecutes `terraform apply` para preparar el nuevo
+> clúster ni destruyas los recursos/estado existentes. Consulta la
+> [guía del clúster de tres nodos](../k3s/GUIA-CLUSTER-3-NODOS.md).
+
+La raíz `dev` usa estado local, adecuado para este equipo de desarrollo.
+Terraform guarda el estado en su directorio raíz;
 los archivos `*.tfstate` están excluidos de Git, pero contienen secretos como
 el token K3s y deben permanecer protegidos. Usa `umask 077`, cifrado de disco y
 copias de seguridad privadas. No compartas ni subas el estado.
@@ -91,17 +96,17 @@ Para crear el clúster:
 terraform apply
 ```
 
-El clúster usa la red privada `192.168.250.0/24`. Antes de desplegar Flux, el
-API se alcanza por el primer nodo (`192.168.250.11:6443`). Después de que Flux
-aplique el DaemonSet kube-vip, la VIP `192.168.250.10:6443` es el endpoint
-estable. Verifica antes que la subred y la VIP no se superpongan con redes LAN,
-VPN o Docker de este equipo.
+El clúster usa la red privada `192.168.250.0/24`. Antes de aplicar kube-vip, el
+API se alcanza por el primer nodo (`192.168.250.11:6443`). Después de aplicar
+el DaemonSet, la VIP `192.168.250.10:6443` es el endpoint estable. Verifica
+antes que la subred y la VIP no se superpongan con redes LAN, VPN o Docker de
+este equipo.
 
-## Flux
+## Bootstrap manual de kube-vip
 
 Una vez que los tres servidores estén listos, copia el kubeconfig del primer
-nodo a una ruta local con permisos `0600`; el script usa el endpoint inicial del
-primer nodo y espera hasta 15 minutos a que su API responda:
+nodo a una ruta local con permisos `0600`; el script usa el endpoint inicial
+del primer nodo y espera hasta 15 minutos a que su API responda:
 
 ```bash
 bash scripts/export-kubeconfig.sh
@@ -110,36 +115,22 @@ kubectl --kubeconfig "$HOME/.kube/distributed-k3s.yaml" wait \
 kubectl --kubeconfig "$HOME/.kube/distributed-k3s.yaml" get nodes
 ```
 
-Luego configura `envs/dev-flux/terraform.tfvars`. El token de GitHub con permiso
-de escritura se proporciona solo por entorno; conserva `umask 077`:
-
-```bash
-cd ../dev-flux
-umask 077
-cp terraform.tfvars.example terraform.tfvars
-export TF_VAR_github_token='...'
-terraform init
-terraform plan
-terraform apply
-```
-
-Flux escribe el bootstrap en `clusters/dev` del repositorio indicado y
-reconcilia el DaemonSet kube-vip incluido en
-`clusters/dev/flux-system/kube-vip`. La configuración de Flux añade ese
-subdirectorio a su Kustomization sin reemplazar el manifiesto raíz que genera
-el bootstrap. Revisa el commit que crea en Git y espera a que kube-vip esté
-disponible antes de cambiar el kubeconfig al endpoint estable:
+Antes de aplicar, confirma que la interfaz `ens3` configurada en el DaemonSet
+existe en los nodos y que la VIP está reservada en la red. Luego instala el
+manifiesto con el endpoint inicial:
 
 ```bash
 kubectl --kubeconfig "$HOME/.kube/distributed-k3s.yaml" \
+  apply -k ../../../k3s/kube-vip
+kubectl --kubeconfig "$HOME/.kube/distributed-k3s.yaml" \
   -n kube-system rollout status daemonset/kube-vip --timeout=10m
-cd ../dev
 bash scripts/export-kubeconfig.sh --vip
 kubectl --kubeconfig "$HOME/.kube/distributed-k3s.yaml" get nodes
 ```
 
-La opción predeterminada del script usa el endpoint inicial del primer nodo;
-`--vip` lo cambia a la VIP después de instalar kube-vip.
+La aplicación es manual, no es reconciliada desde Git. La opción
+predeterminada del script usa el endpoint inicial; `--vip` lo cambia a la VIP
+después de instalar kube-vip.
 El script usa `~/.ssh/distributed-k3s_ed25519` para SSH por defecto; si la clave
 está en otra ruta, configura `K3S_SSH_PRIVATE_KEY` en el entorno.
 

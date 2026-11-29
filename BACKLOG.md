@@ -1,18 +1,16 @@
 # Pendientes: tecnologías y propuestas adicionales
 
-Posibles incorporaciones al stack descrito en
-[PLATFORM-MIGRATION-PLAN.md](./PLATFORM-MIGRATION-PLAN.md). Ninguna de estas
-propuestas forma parte del plan aprobado todavía.
+Ideas futuras fuera del alcance actual del plan descrito en
+[PLATFORM-MIGRATION-PLAN.md](./PLATFORM-MIGRATION-PLAN.md). Dependabot ya se
+configuró únicamente para npm y GitHub Actions; las demás propuestas siguen
+sin aprobación.
 
 ## Primeras opciones recomendadas
 
 - [ ] Longhorn (almacenamiento replicado)
 - [ ] MinIO + Velero (respaldos y almacenamiento de objetos)
-- [ ] KEDA (escalado basado en colas)
 - [ ] Kyverno (motor de políticas)
 - [ ] Falco (detección en tiempo de ejecución)
-- [ ] External Secrets + Vault u OpenBao
-- [ ] Cilium (CNI, NetworkPolicies, mTLS y Hubble)
 - [ ] Flyway (migraciones de esquema)
 - [ ] Renovate (actualizaciones de dependencias y charts)
 
@@ -26,8 +24,6 @@ propuestas forma parte del plan aprobado todavía.
   respaldos y almacenamiento de Loki, Tempo y bloques de Mimir.
 - [ ] **Almacenamiento persistente:** `local-path` de K3s no se replica; usar
   Longhorn o Rook-Ceph para cargas con estado.
-- [ ] **Escalado automático:** KEDA para escalar según colas (opcional en el
-  plan), además de `metrics-server` y VPA.
 - [ ] **Despliegue progresivo:** Flagger o Argo Rollouts para canarios con
   reversión automática guiada por métricas de Mimir.
 
@@ -38,12 +34,7 @@ propuestas forma parte del plan aprobado todavía.
 - [ ] **Detección en tiempo de ejecución:** Falco para detectar actividad de
   contenedores a nivel de llamadas al sistema, como complemento de Wazuh,
   enfocado en hosts.
-- [ ] **Secretos:** HashiCorp Vault u OpenBao con External Secrets Operator;
-  ofrece más capacidades que SOPS cuando se necesitan rotación o credenciales
-  dinámicas para bases de datos.
 - [ ] **Identidad:** Keycloak o Authentik para SSO/OIDC de la API y Grafana.
-- [ ] **CNI / malla de servicios:** Cilium para NetworkPolicies, mTLS y
-  observabilidad de red con Hubble (más ligero que Istio).
 - [ ] **Cadena de suministro:** Syft y Grype para SBOM; procedencia SLSA con
   GitHub Attestation Actions.
 
@@ -51,12 +42,12 @@ propuestas forma parte del plan aprobado todavía.
 
 - [ ] **Análisis de IaC y pre-commit:** hooks de pre-commit, tflint, Checkov y
   análisis de configuración con Trivy.
-- [ ] **Actualización de dependencias:** Renovate (o Dependabot) para charts
-  Helm e imágenes; se integra bien con Flux.
+- [ ] **Actualización de dependencias:** Renovate o Dependabot para charts
+  Helm e imágenes (Dependabot ya cubre npm y GitHub Actions).
 - [ ] **Pruebas de carga y caos:** k6 como alternativa a Siege, `ab` y JMeter
-  en Kubernetes; Chaos Mesh para inyección de fallas.
-- [ ] **Entornos efímeros para PR:** Flux o vcluster para crear un entorno de
-  prueba por pull request.
+  en Kubernetes; inyección controlada con herramientas nativas.
+- [ ] **Entornos efímeros para PR:** vcluster para crear un entorno de prueba
+  por pull request.
 
 ## Datos
 

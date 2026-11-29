@@ -12,6 +12,7 @@ fi
 
 python3 - "$environment_file" "$secrets_directory" <<'PY'
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -62,6 +63,24 @@ if missing:
 
 destination.mkdir(parents=True, exist_ok=True)
 os.chmod(destination, 0o700)
+redis_secret = destination / "redis.secret"
+if not redis_secret.exists():
+    redis_secret.write_text(
+        f"REDIS_USERNAME=store-api\nREDIS_PASSWORD={secrets.token_hex(32)}\n",
+        encoding="utf-8",
+    )
+redis_values = {}
+for line in redis_secret.read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator:
+        redis_values[key] = value
+if (
+    redis_values.get("REDIS_USERNAME") != "store-api"
+    or not re.fullmatch(r"[a-f0-9]{64}", redis_values.get("REDIS_PASSWORD", ""))
+):
+    raise SystemExit("Local Redis ACL credentials are invalid.")
+os.chmod(redis_secret, 0o600)
+
 for filename, mapping in files.items():
     content = "".join(f"{key}={values[source_key]}\n" for key, source_key in mapping.items())
     target = destination / filename

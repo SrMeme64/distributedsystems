@@ -19,6 +19,9 @@ secretGenerator:
   - name: mongodb-secrets
     envs:
       - secrets/mongodb.secret
+  - name: redis-secrets
+    envs:
+      - secrets/redis.secret
   - name: rabbitmq-secrets
     envs:
       - secrets/rabbitmq.secret

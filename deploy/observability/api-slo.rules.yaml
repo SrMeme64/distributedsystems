@@ -1,0 +1,109 @@
+groups:
+  - name: store-api-slo
+    interval: 30s
+    rules:
+      - record: store_api:requests:rate5m
+        expr: |
+          sum(rate(api_http_server_requests_total{
+            service_name="store-catalog-api",
+            route_group!="health"
+          }[5m]))
+      - record: store_api:errors:rate5m
+        expr: |
+          (
+            sum(rate(api_http_server_requests_total{
+              service_name="store-catalog-api",
+              route_group!="health",
+              status_class=~"5.."
+            }[5m]))
+            or vector(0)
+          )
+      - record: store_api:availability:ratio7d
+        expr: |
+          1 -
+          (
+            (
+              sum(increase(api_http_server_requests_total{
+                service_name="store-catalog-api",
+                route_group!="health",
+                status_class=~"5.."
+              }[7d]))
+              or vector(0)
+            )
+            /
+            clamp_min(sum(increase(api_http_server_requests_total{
+              service_name="store-catalog-api",
+              route_group!="health"
+            }[7d])), 1)
+          )
+      - alert: StoreApiFastErrorBudgetBurn
+        expr: |
+          (store_api:errors:rate5m / store_api:requests:rate5m) > 0.144
+          and
+          (
+            sum(rate(api_http_server_requests_total{
+              service_name="store-catalog-api",
+              route_group!="health",
+              status_class=~"5.."
+            }[1h]))
+            /
+            sum(rate(api_http_server_requests_total{
+              service_name="store-catalog-api",
+              route_group!="health"
+            }[1h]))
+          ) > 0.144
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Store API is rapidly consuming its availability error budget
+          description: The 5xx ratio is above 14.4% over both 5 minutes and 1 hour; health probes are excluded.
+      - alert: StoreApiAvailabilityBelowSLO
+        expr: store_api:availability:ratio7d < 0.99
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Store API availability is below the 99% seven-day target
+          description: The measured seven-day availability excludes health probes and treats 5xx responses as errors.
+      - alert: StoreApiP95LatencyAboveSLO
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(api_http_server_duration_seconds_bucket{
+                service_name="store-catalog-api",
+                route_group!="health"
+              }[5m])
+            )
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Store API p95 latency is above the 500 ms target
+          description: The five-minute p95 for non-health requests has exceeded 500 ms for 10 minutes.
+      - alert: StoreReviewsDeadLetterQueueNotEmpty
+        expr: |
+          rabbitmq_detailed_queue_messages{
+            vhost="store",
+            queue="reviews.dlq"
+          } > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: The reviews dead-letter queue contains messages
+          description: Inspect rejected or exhausted review messages in reviews.dlq.
+      - alert: StoreReviewsQueueBacklog
+        expr: |
+          rabbitmq_detailed_queue_messages_ready{
+            vhost="store",
+            queue="reviews.created"
+          } > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The review queue has a sustained backlog
+          description: More than 50 review messages have remained ready for five minutes; tune this local demonstration threshold to the expected workload.

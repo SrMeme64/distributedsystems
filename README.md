@@ -22,6 +22,8 @@ mantienen en los documentos enlazados.
 | [Guía del laboratorio](resilience-lab/README.md) | Inicio del dashboard, uso de ApacheBench, Siege, JMeter y Chaos Monkey. |
 | [Guía de las tres PoC LAN](PoCs/README.md) | Pasos para ejecutar carga, failover por capas y caos con un host y un cliente. |
 | [Despliegue local en Kubernetes](deploy/README.md) | Minikube, Kustomize y límites del entorno de desarrollo local. |
+| [Guía K3s de tres nodos](infra/k3s/GUIA-CLUSTER-3-NODOS.md) | Topología con server Linux, VM local y agente Ubuntu/WSL2 en Windows 11; incluye validación de red pública. |
+| [Runbooks](deploy/RUNBOOKS.md) | Despliegue, reversión, pérdida de nodo, cola acumulada e incidentes. |
 
 ## Alcance implementado y límites
 
@@ -33,33 +35,62 @@ propios datos. El estado verificado de Kubernetes está en el perfil
 
 | Fase del plan | Qué sí está implementado localmente | Qué no demuestra o sigue pendiente |
 |---|---|---|
-| 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks y configuración por entorno. | Publicación versionada en GHCR y flujo de releases. |
-| 1. Infraestructura | Minikube de un nodo con la aplicación operativa; hay configuración Terraform para K3s/libvirt. | Terraform no se aplicó en VMs; no hay K3s/etcd HA, kube-vip verificado ni backend remoto. Un nodo no es un clúster tolerante a fallas. |
-| 2. Kubernetes | Kustomize despliega web/API, MariaDB, MongoDB, Redis y RabbitMQ; sondas, PVC, worker y telemetría funcionan. | Operadores y bases en HA, Ingress productivo, NetworkPolicies probadas y overlays de producción. |
-| 3. Colas | RabbitMQ local, reseñas asíncronas, idempotencia, reintentos y DLQ probados con smoke. | RabbitMQ de tres réplicas/quorum, alertas y escalado por profundidad de cola. |
-| 4. CI/CD | GitHub Actions ejecuta pruebas, auditorías, builds y validaciones de manifiestos/Terraform. | Publicación en GHCR, firma/SBOM, escaneo de imágenes y despliegue protegido. Que exista el workflow no significa que se hayan desplegado releases. |
-| 5. GitOps | Hay código de infraestructura y manifiestos de apoyo para el futuro bootstrap. | Flux no está instalado ni reconciliando este perfil local; no hay promoción entre entornos ni secretos SOPS. |
-| 6. Observabilidad | Collector OTel, Grafana/Tempo/Prometheus local, dashboard y trazas de API, datos, Redis, RabbitMQ y worker. | LGTM de producción, alertas completas, SLO, telemetría de clúster y spans propios de Nginx. El backend usa Prometheus en vez de Mimir y consume recursos del host. |
-| 7. Seguridad | El namespace usa PSA `baseline` y audita/advierte sobre `restricted`; web/API/worker/Collector usan controles de usuario no root y filesystem de solo lectura donde está configurado. Los secretos locales se generan aparte, se ignoran en Git y usan permisos privados. | Wazuh no está instalado. No se fuerza `restricted` globalmente: los manifiestos actuales de MariaDB/MongoDB aún no definen el contexto restringido requerido y el init container de RabbitMQ usa `CHOWN` para el PVC. Hay que adaptar y probar esos Pods antes de hacer cumplir la política. Tampoco hay RBAC mínimo completo, NetworkPolicies verificadas, TLS de Ingress/mTLS, autenticación/límite de tasa de API ni escaneo de imágenes Trivy. |
-| 8. Validación | Smoke de extremo a extremo, medición fría/caliente y respaldo/restauración aislada de MariaDB, MongoDB y definiciones RabbitMQ. | No hay migración de datos Compose, pruebas de caos/SLO en Kubernetes ni respaldo de mensajes en tránsito de RabbitMQ. |
+| 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks, configuración por entorno y etiquetas SHA/semver para releases. | GHCR requiere que el workflow de GitHub se ejecute y que la visibilidad de paquetes se configure para el uso previsto. |
+| 1. Infraestructura | Minikube de un nodo con la aplicación operativa. La topología objetivo documentada es un K3s server Linux físico, un agent Ubuntu en VM local y un agent Ubuntu/WSL2 en la laptop Windows 11 de Adriana. | El clúster de tres nodos no está desplegado. Falta validar tráfico cifrado entre peers en la red pública, acceso LAN de WSL2 y una IP alcanzable para la VM. Un server + dos agents no es control plane HA; las tres VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
+| 2. Kubernetes | Kustomize despliega web/API, MariaDB, MongoDB, Redis y RabbitMQ; sondas, PVC, worker y telemetría funcionan. | Operadores y bases en HA, Ingress productivo y NetworkPolicies efectivas. HPA no se instala: no hay Metrics Server ni capacidad de escalar un nodo. |
+| 3. Colas | RabbitMQ local, reseñas asíncronas, idempotencia, reintentos, DLQ, métricas y alertas de backlog/DLQ probados con smoke. | RabbitMQ de tres réplicas/quorum y objetivo/alerta de retraso de consumo acordado. |
+| 4. CI/CD | El workflow está configurado para validar, escanear con Trivy, validar Kustomize/kubeconform/Terraform y, al pasar en GitHub, publicar en GHCR, adjuntar SBOM/procedencia y firmar digests con cosign. | Falta una ejecución remota exitosa del release y configurar visibilidad/permisos de paquetes. El despliegue del clúster sigue siendo manual; Kyverno no verifica firmas en admisión. |
+| 5. Observabilidad | LGTM local activo con límite de 2 GiB; smoke completo confirma trazas, dashboard y métricas/alertas Prometheus para RabbitMQ. | Faltan Alertmanager, telemetría del clúster, producción y validar SLO con tráfico sostenido; detener LGTM cuando no se use para liberar recursos. |
+| 6. Seguridad | Demo Wazuh 4.14.11, FIM de prueba, tokens de ServiceAccount deshabilitados donde no se requieren; MongoDB usa rol `readWrite` en su base y Redis ACL restringe comandos y claves del API. | Wazuh no inspecciona el host; FIM solo cubre carpeta efímera. MariaDB conserva permisos amplios dentro de la base porque comparte identidad con `init-db.js`; faltan separar bootstrap/runtime, RBAC completo, NetworkPolicies verificadas, TLS de Ingress, autenticación/límite de tasa y política de admisión cosign. |
+| 7. Validación | Smoke de extremo a extremo, prueba de recuperación de un Pod API, medición fría/caliente, respaldo/restauración aislada de MariaDB, MongoDB y definiciones RabbitMQ; runbooks. | No hay migración de datos Compose, failover del nodo ni SLO sostenido; no se respaldan mensajes RabbitMQ en tránsito. |
 
-### Wazuh: posibilidad y límite real
+La fase original 5 (Flux/GitOps) es opcional por indicación del docente y se
+omitió deliberadamente; por eso las fases siguientes se renumeran aquí como
+5–7. Reconciliación automática, promoción entre entornos y cifrado/gestión
+automática de Secrets en Git también quedan fuera de alcance y no son
+pendientes de este laboratorio.
 
-Wazuh **sí se puede probar localmente**, pero todavía no forma parte del
-despliegue. Una demo de un nodo puede instalar manager, indexer y dashboard,
-y un agente para ese nodo; eso sirve para aprender y demostrar ingesta/FIM,
-no para probar alta disponibilidad ni cobertura de una flota. El indexer y la
-telemetría comparten CPU, RAM y disco con Minikube, la tienda y LGTM; por eso
-primero hay que medir el consumo libre y decidir si se reduce o se apaga LGTM
-durante la prueba. El agente de un nodo Minikube bajo Docker tampoco equivale
-automáticamente a un agente Wazuh instalado en el host Linux: la visibilidad
-de archivos del host y los logs de auditoría K3s requieren accesos y una
-configuración adicionales. Se dejó pendiente deliberadamente para no presentar
-como hecha una integración que no se ha desplegado ni validado.
+### GitHub y ejecución local
 
-Los manifiestos de Wazuh, si se agregan, deben ser un overlay opcional y no
-parte obligatoria del arranque local; no se debe habilitar acceso privilegiado
-al host sin revisar exactamente qué rutas se montan.
+Se usa un modelo híbrido: GitHub aloja el repositorio, ejecuta CI y publica
+imágenes; este equipo ejecuta Minikube/K3s y mantiene los datos. Actions
+hospedado no tiene acceso al hipervisor `/dev/kvm` ni mantiene un clúster local
+persistente. Hacerlo todo local requeriría reemplazar Actions y GHCR por otro
+runner y un registro local. Las imágenes se despliegan manualmente después de
+revisar el CI; ningún pipeline administra el clúster.
+
+### Wazuh local: alcance comprobado
+
+Se desplegó Wazuh 4.14.11 en el Minikube de un nodo existente: un indexer, el
+manager maestro y un worker, un dashboard y un agente DaemonSet (una réplica,
+porque solo existe un nodo). El agente quedó activo y se verificó por la API
+que el inventario FIM contiene el archivo de prueba. También están habilitados
+SCA, rootcheck e inventario de paquetes del contenedor agente; esto no equivale
+a un CIS scan ni a inventariar el host Linux. La guía para repetir y validar el
+laboratorio está en [deploy/README.md](./deploy/README.md).
+
+El agente no monta rutas del host y no tiene token de ServiceAccount; los
+workloads de aplicación/datos y componentes Wazuh que no consultan la API
+tampoco montan automáticamente ese token. El agente observa su propio
+contenedor y una carpeta efímera dedicada a la prueba FIM.
+No se reciben logs de auditoría de Kubernetes ni logs de contenedores/host.
+Los servicios de manager, worker, indexer y dashboard son `ClusterIP`; el
+dashboard se abre con `kubectl port-forward` enlazado a loopback. La contraseña
+se genera en `deploy/overlays/local/secrets/wazuh.env`, ignorado por Git y con permisos
+`0600`. Es una demostración de un solo nodo: no prueba HA ni cobertura de otros
+equipos.
+
+Después de liberar memoria se inició LGTM con límite de 2 GiB y pasó el smoke
+completo junto con Wazuh y la tienda. Tras la prueba de rendimiento se
+observaron aproximadamente 4.08 GiB para Minikube (límite 6 GiB), 580 MiB para
+LGTM (límite 2 GiB) y 5.6 GiB disponibles en el host. Son mediciones puntuales,
+no una garantía de recursos.
+Los managers Wazuh habían excedido el límite upstream de 512 MiB y reiniciado
+por OOM; el despliegue local ahora solicita 768 MiB y limita cada manager a
+1 GiB. El agente requiere ejecutarse como root dentro de su contenedor para el
+inicializador oficial; no se le montan rutas del host ni se le concede modo
+privileged. El namespace permite PSA `baseline` y audita/advierte sobre
+`restricted`.
 
 ### Qué conservar y qué no subir
 
@@ -151,7 +182,7 @@ elimina el punto único de falla del host, Docker Desktop ni del proxy de
 entrada. El detalle de la configuración de datos está en
 [docker-compose.yml](docker-compose.yml) y en sus directorios de servicio.
 
-La migración gradual a Kubernetes se desarrolla en
+La migración a Kubernetes se desarrolla en
 [PLATFORM-MIGRATION-PLAN.md](PLATFORM-MIGRATION-PLAN.md). Compose sigue siendo
 el entorno local existente; la primera superposición Minikube está documentada
 en [deploy/README.md](deploy/README.md).
@@ -171,7 +202,12 @@ en [deploy/README.md](deploy/README.md).
 | `Start-Stack.ps1`, `Stop-Stack.ps1` | Arranque y apagado ordenado del stack. |
 | `Install-AutoStart.ps1` | Instalación o retirada del arranque automático al iniciar sesión. |
 
-## Inicio en Windows
+## Inicio de Docker Compose en Windows
+
+Estos pasos inician el stack Compose de desarrollo; no instalan un nodo K3s.
+Para que la laptop Windows 11 de Adriana participe como agente Linux en el
+clúster, consulta la
+[guía K3s de tres nodos](infra/k3s/GUIA-CLUSTER-3-NODOS.md).
 
 **Requisitos:** Windows 10/11, Docker Desktop con Compose v2 y PowerShell.
 Desde PowerShell, en la raíz del repositorio:
@@ -291,12 +327,14 @@ sin revisar primero la posición de recuperación y respaldar los datos.
 
 El informe de Compose del **26 de octubre de 2026** registra 9/9 comprobaciones
 de readiness y 29/29 servicios activos para esa ejecución; no describe el
-estado actual de Kubernetes. Para la migración local, Minikube quedó verificado
-el **16 de noviembre de 2026**: 11/11 Pods listos, smoke funcional y de
-telemetría aprobada, 14/14 pruebas unitarias de API y una medición de
-rendimiento descrita en
-[los resultados locales](deploy/RESULTADOS-RENDIMIENTO-LOCAL.md). Ninguna de
-estas cifras es una garantía de capacidad ni un objetivo SLO.
+estado actual de Kubernetes. En la validación local del **26 de noviembre de
+2026**, los 11/11 Pods de la tienda estaban listos, pasaron 16/16 pruebas
+unitarias, el smoke funcional y de telemetría, la recuperación de un Pod API,
+la prueba de ACL de Redis, el FIM de Wazuh y la restauración aislada de
+MariaDB, MongoDB y definiciones RabbitMQ. La medición de rendimiento más
+reciente, del 26 de noviembre, está descrita en
+[los resultados locales](deploy/RESULTADOS-RENDIMIENTO-LOCAL.md). Son
+validaciones puntuales, no una garantía de capacidad ni un objetivo SLO.
 
 ---
 

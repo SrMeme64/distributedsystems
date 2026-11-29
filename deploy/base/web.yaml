@@ -12,6 +12,7 @@ spec:
       labels:
         app.kubernetes.io/name: web
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 101

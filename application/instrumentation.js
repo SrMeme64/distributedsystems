@@ -6,6 +6,7 @@ import { MongoDBInstrumentation } from "@opentelemetry/instrumentation-mongodb";
 import { MySQL2Instrumentation } from "@opentelemetry/instrumentation-mysql2";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
+import { createApiHttpMetrics } from "./api-http-metrics.js";
 
 const signalEndpoint = (signal) => {
   const specific = process.env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`];
@@ -43,12 +44,14 @@ if (sdk) {
 }
 
 const tracer = trace.getTracer(process.env.OTEL_SERVICE_NAME || "store-catalog-api");
-const catalogCacheRequests = metrics
-  .getMeter("store-catalog-api")
-  .createCounter("catalog.cache.requests", {
-    description: "Catalog requests by Redis cache outcome",
-    unit: "{request}",
-  });
+const meter = metrics.getMeter("store-catalog-api");
+const apiHttpMetrics = createApiHttpMetrics(meter);
+const catalogCacheRequests = meter.createCounter("catalog.cache.requests", {
+  description: "Catalog requests by Redis cache outcome",
+  unit: "{request}",
+});
+
+export const recordApiHttpRequest = apiHttpMetrics.recordRequest;
 
 export const recordCatalogCacheRequest = (result) => {
   catalogCacheRequests.add(1, { "cache.result": result });
