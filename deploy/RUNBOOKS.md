@@ -87,12 +87,14 @@ WSL2.
 
 ### Topología inmediata: un server y un agent
 
-El server K3s ya está instalado; falta unir y validar el agent WSL2. Consulta la
-[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md) para comprobar
-la conectividad entre Linux Mint y WSL2. No uses el procedimiento de
-quorum etcd anterior: un solo server no tiene control plane HA. Si ese host o
-la red falla, el API o la comunicación entre nodos puede quedar fuera de
-servicio.
+El server K3s está instalado y el agent WSL2 está unido; ambos nodos aparecen
+`Ready`. La prueba HTTP Pod-a-Pod sigue fallando porque Windows descarta
+respuestas UDP antes de que lleguen a WSL. Consulta la
+[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md) y el
+[informe de cierre](../PLATFORM-MIGRATION-PLAN.md#informe-de-cierre-del-intento-k3s-de-dos-nodos-29112026)
+antes de reintentar el despliegue. No uses el procedimiento de quorum etcd
+anterior: un solo server no tiene control plane HA. Si ese host o la red falla,
+el API o la comunicación entre nodos puede quedar fuera de servicio.
 
 ## Acumulación de cola
 

@@ -23,12 +23,11 @@ La topología inmediata acordada es un clúster K3s de dos nodos: server en la
 laptop Linux Mint de Javier y agent Ubuntu/WSL2 en la PC Windows 11 de Adriana,
 ambos en la LAN del router Telmex (server por Wi-Fi, PC por Ethernet). El
 server K3s `v1.37.2+k3s1` ya está instalado y `linux-server` está `Ready`;
-el agent `adriana-win11-wsl` también está `Ready`. UDP 51820 pasó una prueba
-de transporte, pero la primera solicitud HTTP Pod-a-Pod expiró y el server
-reporta que aún falta confirmar el handshake WireGuard; no se desplegarán
-cargas hasta resolverlo. La configuración actual usa Flannel
-`wireguard-native`; no se debe exponer el API fuera de la LAN ni hacer
-port-forwarding. Está documentada en
+el agent `adriana-win11-wsl` también está `Ready`. La validación HTTP
+Pod-a-Pod expiró incluso después de reiniciar WSL; el handshake WireGuard
+sigue sin completarse. No se desplegaron cargas del proyecto en K3s. La
+configuración actual usa Flannel `wireguard-native`; no se debe exponer el API
+fuera de la LAN ni hacer port-forwarding. Está documentada en
 [la guía de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md). Es un server más
 un agent, no un control plane HA. La VM Ubuntu en la laptop Linux se aplaza y
 podría añadirse después como tercer agent, una vez comprobados recursos y red.
@@ -49,6 +48,75 @@ automática o cifrado de Secrets en Git. Los despliegues locales se revisan y
 aplican manualmente. Consulta los límites en [README.md](./README.md), los
 comandos en [deploy/README.md](./deploy/README.md) y los procedimientos en
 [deploy/RUNBOOKS.md](./deploy/RUNBOOKS.md).
+
+### Avances del proyecto local
+
+- La aplicación se desplegó y probó funcionalmente en Minikube de un nodo:
+  web/API, MariaDB, MongoDB, Redis, RabbitMQ y worker. Wazuh y LGTM también
+  se ejecutaron localmente; el smoke valida la tienda, trazas, dashboard y
+  métricas HTTP y de RabbitMQ. Esto es una demostración de un solo nodo, no HA.
+- Se desarrollaron los manifiestos Kustomize, la configuración de servicios,
+  pruebas de resiliencia/recuperación y scripts locales. Los resultados de
+  rendimiento disponibles corresponden a Minikube y están en
+  [deploy/RESULTADOS-RENDIMIENTO-LOCAL.md](./deploy/RESULTADOS-RENDIMIENTO-LOCAL.md);
+  no son mediciones del clúster K3s.
+- Se prepararon módulos Terraform y se crearon tres VMs de un diseño anterior
+  de etcd; siguen apagadas y no forman parte del clúster de dos equipos.
+  CI/publicación de imágenes, escaneos, SBOM, procedencia y firma se validaron
+  en GitHub. Flux/GitOps se excluyó intencionalmente según la indicación
+  docente.
+
+### Informe de cierre del intento K3s de dos nodos (29/11/2026)
+
+**Avances comprobados**
+
+- Se instaló K3s `v1.37.2+k3s1` en Linux Mint y se unió Ubuntu 24.04/WSL2 de
+  la PC Windows 11 como agent. Tras reiniciar WSL, ambos nodos volvieron a
+  `Ready`.
+- Se verificó Flannel `wireguard-native`, la ruta del Pod remoto, el socket
+  UDP 51820 de WireGuard en WSL, la coincidencia de las claves públicas y la
+  regla Hyper-V activa de entrada UDP 51820 limitada a la IP del server.
+- Se repitió `./infra/k3s/test-pod-network.sh` desde Linux Mint. La prueba
+  terminó con timeout en HTTP; el script eliminó sus Pods de diagnóstico.
+  No se desplegó la tienda.
+
+**Resultado del diagnóstico**
+
+- El handshake más reciente de WireGuard permaneció en `0` en ambos nodos.
+  WSL envió intentos de handshake y su contador de recepción seguía en `0`.
+- En Linux Mint, `tcpdump` observó paquetes UDP de 148 bytes desde WSL y
+  respuestas de 92 bytes hacia WSL. Una captura dentro de WSL solo vio los
+  paquetes salientes.
+- Pktmon confirmó que la respuesta del server llega a la interfaz física de
+  Windows, pero Windows la descarta antes de entregarla al adaptador de WSL.
+  Registró `INET: transport endpoint was not found` e `Inspection drop` en el
+  componente 127. La regla Hyper-V aparece habilitada y permitida en
+  `ActiveStore`, y WSL usa `networkingMode=mirrored`, `firewall=true`,
+  WSL 2.7.13 y kernel 6.18.33.2-2. WSL reporta WireGuard escuchando en UDP
+  51820.
+- La evidencia localiza el fallo en el trayecto de entrega/inspección de
+  Windows hacia WSL; **no identifica el filtro o proveedor WFP responsable**.
+  Una captura WFP anterior se detuvo antes de ejecutar el tráfico y otra
+  consulta produjo `FWP_E_INVALID_INTERVAL`; por ello no hay evidencia para
+  afirmar una causa raíz más específica ni una corrección segura.
+
+**Por qué no se completó la migración**
+
+Sin handshake ni conectividad Pod-a-Pod validada, aplicar las cargas de la
+tienda en K3s no sería una prueba funcional y podría ocultar el problema de
+red. Por eso se mantuvo el clúster sin cargas de aplicación, no se migraron
+datos desde Compose/Minikube y no se reportan resultados de rendimiento para
+K3s. Los resultados existentes de rendimiento corresponden al Minikube de un
+nodo y no representan esta topología.
+
+La demostración K3s de dos nodos queda bloqueada hasta identificar y resolver
+el descarte en Windows/WSL y hasta que el script HTTP pase en ambas direcciones.
+El estado `Ready` de los nodos solo confirma la conexión al control plane; no
+demuestra la red de Pods. Tampoco se afirma alta disponibilidad: un server y
+un agent no proporcionan HA del control plane ni tolerancia a pérdida del
+server. Las fases de producción (HA de datos/colas, backend Terraform remoto,
+TLS, políticas de admisión, telemetría productiva, migración con DNS y SLO
+sostenidos) permanecen fuera de lo validado en este laboratorio.
 
 ## Decisiones tecnológicas
 
@@ -122,8 +190,9 @@ flowchart LR
   anterior de tres servidores etcd; están creadas y apagadas. No son los tres
   nodos de la nueva topología objetivo.
 - [ ] Completar y validar la topología inmediata de un server físico y un
-  agent Ubuntu/WSL2 en Windows 11. Ambos nodos K3s aparecen `Ready`; falta
-  resolver y validar tráfico Pod-a-Pod en la LAN Telmex. Una VM
+  agent Ubuntu/WSL2 en Windows 11. Ambos nodos K3s aparecen `Ready`; Windows
+  recibe y descarta la respuesta UDP antes de que llegue a WSL, y falta
+  identificar el filtro responsable y validar tráfico Pod-a-Pod. Una VM
   Ubuntu local queda como ampliación opcional, no requisito actual. Esta
   topología no proporciona HA del control plane.
 - [x] Mantener el estado local de `dev` excluido de Git y protegido con
@@ -137,9 +206,9 @@ flowchart LR
 
 > **Decisiones tomadas:** para desarrollo se eligió KVM/libvirt local,
 > Terraform CLI ejecutado en este equipo y estado local independiente para
-> `dev` para un diseño anterior de tres servers etcd. La topología objetivo
-> inmediata de un server y un agent no se ha desplegado; su procedimiento y
-> precondiciones de red están en
+> `dev` para un diseño anterior de tres servers etcd. La topología inmediata
+> de un server y un agent ya está desplegada a nivel de nodos, pero no se ha
+> validado la red Pod-a-Pod; su procedimiento y precondiciones de red están en
 > [la guía K3s de dos nodos](./infra/k3s/GUIA-CLUSTER-2-NODOS.md). La
 > configuración Terraform existente está en
 > [infra/terraform](./infra/terraform). El estado local registra tres VM de

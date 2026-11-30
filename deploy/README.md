@@ -303,8 +303,11 @@ de tres servidores K3s en red NAT. No implementa la topología de equipo
 solicitada y su red NAT es independiente de la LAN Telmex. Para
 la propuesta inmediata de un server en Linux Mint y un agent Ubuntu/WSL2,
 consulta la
-[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md); aún falta
-unir el agent y validar la conectividad entre pares.
+[guía K3s de dos nodos](../infra/k3s/GUIA-CLUSTER-2-NODOS.md). El agent está
+unido y ambos nodos están `Ready`, pero la conectividad Pod-a-Pod sigue
+bloqueada por el descarte de respuestas UDP antes de WSL; el
+[informe de cierre](../PLATFORM-MIGRATION-PLAN.md#informe-de-cierre-del-intento-k3s-de-dos-nodos-29112026)
+documenta la evidencia y los límites.
 
 La infraestructura K3s con KVM/libvirt se prepara por separado con Terraform
 CLI local. Consulta [infra/terraform](../infra/terraform) antes de instalar o

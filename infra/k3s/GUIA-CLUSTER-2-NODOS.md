@@ -1,9 +1,12 @@
 # Guía objetivo: K3s de dos nodos entre dos equipos
 
 > **Estado al 29/11/2026:** K3s `v1.37.2+k3s1` está instalado en Linux Mint
-> de Javier y ambos nodos están `Ready`. La prueba UDP de WireGuard pasó,
-> pero una solicitud HTTP Pod-a-Pod expiró; no desplegar la aplicación hasta
-> confirmar el handshake WireGuard y corregir la conectividad entre Pods.
+> de Javier y los nodos `linux-server` y `adriana-win11-wsl` están `Ready`.
+> El handshake WireGuard permanece en `0` y la prueba HTTP Pod-a-Pod expira.
+> Pktmon vio la respuesta UDP llegar a Windows y ser descartada antes de WSL;
+> no se identificó el filtro WFP responsable. No desplegar la aplicación
+> hasta resolverlo y hacer pasar la prueba en ambas direcciones. El informe
+> detallado está en [PLATFORM-MIGRATION-PLAN.md](../../PLATFORM-MIGRATION-PLAN.md).
 
 ## Topología actual
 
@@ -11,7 +14,7 @@
 Red local del router Telmex
 ├── Laptop Linux Mint de Javier, conectada por Wi-Fi: K3s server
 └── PC Windows 11 de Adriana
-    └── conectada por Ethernet; Ubuntu 24.04 en WSL2 será el K3s agent
+    └── conectada por Ethernet; Ubuntu 24.04 en WSL2 ejecuta el K3s agent
 ```
 
 Son dos **nodos Kubernetes**: un servidor K3s y un agente. No es alta
@@ -24,11 +27,11 @@ podría añadirse después como tercer agente, pero compartiría recursos y
 dominio de falla con esa laptop. La alta disponibilidad del control plane con
 etcd requiere tres nodos server; este clúster no la proporciona.
 
-Windows 11 no será un nodo Kubernetes nativo. K3s requiere Linux; para esta
-prueba el nodo de Adriana será Ubuntu dentro de WSL2. Kubernetes upstream
-documenta nodos Windows para Windows Server 2022/2025, no Windows 11. WSL2
-permite ejecutar el agente Linux, pero su uso como nodo remoto de K3s aún debe
-validarse en esa PC y no equivale a un servidor Linux dedicado.
+Windows 11 no es un nodo Kubernetes nativo. K3s requiere Linux; el nodo de
+Adriana es Ubuntu dentro de WSL2. Kubernetes upstream documenta nodos Windows
+para Windows Server 2022/2025, no Windows 11. El agent WSL2 ya se unió al
+control plane, pero el transporte de la red de Pods por Flannel aún no está
+validado y WSL2 no equivale a un servidor Linux dedicado.
 
 K3s está configurado con Flannel `wireguard-native`, que cifra el tráfico de
 red entre Pods mediante WireGuard (UDP 51820). La LAN Telmex es el enlace entre
@@ -39,9 +42,11 @@ validen el transporte por ella.
 ## Antes de desplegar cargas: validar la red de Pods
 
 Ambos equipos deben estar en la misma LAN Telmex y poder comunicarse entre sí.
-La conectividad TCP 6443 y el transporte UDP 51820 ya se probaron, pero eso no
-demuestra que los paquetes de Pods viajen por WireGuard. Confirmen el
-handshake en ambos nodos y prueben una solicitud entre dos Pods, uno por nodo.
+TCP 6443 permite que el agent llegue al control plane. Se observaron paquetes
+UDP 51820 en ambos sentidos en la interfaz física, pero Windows descarta la
+respuesta antes de entregarla a WSL y el handshake WireGuard sigue en `0`;
+eso no valida el transporte de los paquetes de Pods. Revisen el
+[informe de cierre](../../PLATFORM-MIGRATION-PLAN.md#informe-de-cierre-del-intento-k3s-de-dos-nodos-29112026).
 En la laptop Linux se debe reservar la IP del server en el router para que no
 cambie.
 Cuando el handshake esté confirmado, ejecuten
@@ -117,10 +122,11 @@ Obtengan el token del nodo en una terminal local del server:
 
 ## Nodo 2: PC Windows 11 de Adriana (Ubuntu en WSL2)
 
-El agente ya se unió y el nodo `adriana-win11-wsl` está `Ready`. Si necesitan
-diagnosticar el fallo Pod-a-Pod, sigan la
-[tarea de diagnóstico para Copilot en esta PC](./TAREAS-COPILOT-ADRIANA.md);
-no reinstalen K3s ni compartan el token.
+El agente ya se unió y el nodo `adriana-win11-wsl` está `Ready`. No reinstalen
+K3s ni compartan el token. El fallo actual está en la entrega de UDP de
+Windows hacia WSL; consulten el
+[informe de cierre](../../PLATFORM-MIGRATION-PLAN.md#informe-de-cierre-del-intento-k3s-de-dos-nodos-29112026)
+antes de modificar la red o el firewall.
 
 ### 1. Instalar WSL2 y Ubuntu
 
@@ -275,9 +281,9 @@ sudo k3s kubectl get nodes -o wide
 ```
 
 Los dos nodos `linux-server` y `adriana-win11-wsl` ya aparecen `Ready`, pero
-eso no demuestra que Flannel pueda transportar tráfico entre Pods. La prueba
-HTTP Pod-a-Pod actual expiró; resuelvan y repitan esa prueba antes de
-desplegar la aplicación.
+eso no demuestra que Flannel pueda transportar tráfico entre Pods. El
+handshake sigue sin completarse y la prueba HTTP Pod-a-Pod expira; no
+desplieguen la aplicación hasta resolverlo y repetir la prueba.
 
 Si la PC de Adriana se apaga o pierde la red, su agente quedará `NotReady`;
 si la laptop Linux se apaga, se pierde además el control plane. Este arreglo

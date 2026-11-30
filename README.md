@@ -23,7 +23,6 @@ mantienen en los documentos enlazados.
 | [Guía de las tres PoC LAN](PoCs/README.md) | Pasos para ejecutar carga, failover por capas y caos con un host y un cliente. |
 | [Despliegue local en Kubernetes](deploy/README.md) | Minikube, Kustomize y límites del entorno de desarrollo local. |
 | [Guía K3s de dos nodos](infra/k3s/GUIA-CLUSTER-2-NODOS.md) | Estado del clúster Linux Mint + Windows 11/WSL2 por LAN Telmex y validación de red entre Pods. |
-| [Diagnóstico para Copilot en la PC de Adriana](infra/k3s/TAREAS-COPILOT-ADRIANA.md) | Comprobaciones de WireGuard y firewall necesarias para resolver la prueba Pod-a-Pod. |
 | [Runbooks](deploy/RUNBOOKS.md) | Despliegue, reversión, pérdida de nodo, cola acumulada e incidentes. |
 
 ## Alcance implementado y límites
@@ -33,14 +32,17 @@ implementación de migración que se ejecuta en Minikube. Para no competir por
 memoria, se detiene Compose antes de iniciar Kubernetes; ambos conservan sus
 propios datos. La aplicación funcional fue validada en el perfil Minikube
 `distributed-local-one-node`, actualmente detenido. También se instaló K3s
-`v1.37.2+k3s1` en Linux Mint y su nodo `linux-server` está `Ready`; todavía
-no se han desplegado ahí las cargas del proyecto ni unido el agent de WSL2.
-El perfil antiguo Minikube de tres nodos sigue detenido.
+`v1.37.2+k3s1` en Linux Mint y se unió el agent Ubuntu/WSL2 de Adriana;
+ambos nodos están `Ready`. No se desplegaron las cargas del proyecto en K3s:
+la validación HTTP Pod-a-Pod sigue fallando por un descarte UDP en Windows
+antes de que la respuesta llegue a WSL. El informe de cierre y los límites se
+detallan en [PLATFORM-MIGRATION-PLAN.md](PLATFORM-MIGRATION-PLAN.md). El perfil
+antiguo Minikube de tres nodos sigue detenido.
 
 | Fase del plan | Qué sí está implementado localmente | Qué no demuestra o sigue pendiente |
 |---|---|---|
-| 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks, configuración por entorno y etiquetas SHA/semver para releases. | GHCR requiere que el workflow de GitHub se ejecute y que la visibilidad de paquetes se configure para el uso previsto. |
-| 1. Infraestructura | Aplicación validada en Minikube de un nodo (perfil detenido). K3s `v1.37.2+k3s1`: server `linux-server` y agent Ubuntu/WSL2 `adriana-win11-wsl` aparecen `Ready` en la LAN Telmex; UDP 51820 tuvo prueba de transporte. | La prueba HTTP Pod-a-Pod expiró y el handshake WireGuard aún no se confirmó desde el server; no desplegar cargas hasta resolverlo. No exponer el API fuera de la LAN. Un server + un agent no es control plane HA; una VM adicional queda aplazada y las VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
+| 0. Aplicación e imágenes | Imágenes locales de web/API, healthchecks, configuración por entorno y etiquetas SHA/semver para releases. | La publicación en GHCR se validó en CI; falta configurar la visibilidad de paquetes para el uso previsto por otros colaboradores. |
+| 1. Infraestructura | Aplicación validada en Minikube de un nodo (perfil detenido). K3s `v1.37.2+k3s1`: server y agent Ubuntu/WSL2 aparecen `Ready` en la LAN Telmex. | La prueba HTTP Pod-a-Pod expira y el handshake WireGuard sigue en `0`. Se comprobó que Windows recibe la respuesta UDP, pero la descarta antes de entregarla a WSL; no se identificó el filtro WFP responsable. No desplegar cargas hasta que pase la prueba. Un server + un agent no es control plane HA; una VM adicional queda aplazada y las VMs Terraform existentes pertenecen a un diseño anterior y siguen apagadas. |
 | 2. Kubernetes | Kustomize despliega web/API, MariaDB, MongoDB, Redis y RabbitMQ; sondas, PVC, worker y telemetría funcionan. | Operadores y bases en HA, Ingress productivo y NetworkPolicies efectivas. HPA no se instala: no hay Metrics Server ni capacidad de escalar un nodo. |
 | 3. Colas | RabbitMQ local, reseñas asíncronas, idempotencia, reintentos, DLQ, métricas y alertas de backlog/DLQ probados con smoke. | RabbitMQ de tres réplicas/quorum y objetivo/alerta de retraso de consumo acordado. |
 | 4. CI/CD | CI y publicación remota validados el 29/11/2026: pruebas, escaneos, validación de manifiestos/Terraform, imágenes GHCR, SBOM/procedencia y firma cosign. | Falta protección de rama y comprobar acceso/visibilidad de paquetes para otros colaboradores. El despliegue sigue siendo manual; Kyverno no verifica firmas en admisión. |
